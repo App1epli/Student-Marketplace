@@ -14,7 +14,7 @@ from uuid import uuid4
 from flask import Flask, Response, g, redirect, render_template, request, send_from_directory, url_for
 from flask_wtf.csrf import CSRFProtect
 
-from backend import admin, auth, bookings, cart, i18n, loyalty, messaging, messenger, moderation, rbac
+from backend import admin, auth, bookings, cart, i18n, loyalty, messaging, messenger, moderation, profiles, rbac
 from backend.loyalty_rules import LoyaltyError, quote as reward_quote
 from backend.database import connect, initialize_database, migrate_database, psycopg2
 from backend.payments import COMMISSION_RATE, CheckoutError, complete_purchase, demo_buyer_id
@@ -39,6 +39,7 @@ app.register_blueprint(moderation.bp)
 app.register_blueprint(admin.bp)
 app.register_blueprint(i18n.bp)
 app.register_blueprint(loyalty.bp)
+app.register_blueprint(profiles.bp)
 
 
 @app.context_processor
@@ -164,7 +165,7 @@ def catalog():
     with connect() as conn:
         categories = conn.execute("SELECT category_id, category_name FROM categories WHERE is_active ORDER BY category_name").fetchall()
         people = conn.execute("SELECT student_id, full_name FROM students ORDER BY full_name").fetchall()
-        rows = conn.execute("""SELECT p.product_id, p.product_name, p.description, p.price,
+        rows = conn.execute(f"""SELECT p.product_id, p.product_name, p.description, p.price,
             p.item_condition, p.status, c.category_name, s.full_name AS seller, s.student_id AS seller_id,
             (SELECT photo_id FROM product_photos ph WHERE ph.product_id=p.product_id ORDER BY position LIMIT 1) AS photo_id,
             EXISTS (SELECT 1 FROM liked_products WHERE product_id=p.product_id AND student_id=?) AS liked,
@@ -174,9 +175,9 @@ def catalog():
             (SELECT COUNT(*) FROM product_ratings WHERE product_id=p.product_id) AS product_rating_count,
             (SELECT stars FROM product_ratings WHERE product_id=p.product_id AND student_id=?) AS my_stars,
             (SELECT ROUND(AVG(rv.stars),1) FROM seller_reviews rv JOIN purchases pu ON pu.purchase_id=rv.purchase_id
-                JOIN products pr ON pr.product_id=pu.product_id WHERE pr.seller_id=s.student_id) AS rating,
+                JOIN products pr ON pr.product_id=pu.product_id WHERE pr.seller_id=s.student_id AND {profiles.completed_sql(product='pr')}) AS rating,
             (SELECT COUNT(*) FROM seller_reviews rv JOIN purchases pu ON pu.purchase_id=rv.purchase_id
-                JOIN products pr ON pr.product_id=pu.product_id WHERE pr.seller_id=s.student_id) AS review_count
+                JOIN products pr ON pr.product_id=pu.product_id WHERE pr.seller_id=s.student_id AND {profiles.completed_sql(product='pr')}) AS review_count
             FROM products p JOIN categories c ON c.category_id=p.category_id
             JOIN students s ON s.student_id=p.seller_id""" + where +
             " ORDER BY CASE p.status WHEN 'Available' THEN 0 ELSE 1 END, p.price, p.product_id", [user["student_id"] if user else None]*2 + args).fetchall()
@@ -437,13 +438,13 @@ def item_detail(product_id):
         if not product:
             return not_found(None)
         photos = conn.execute("SELECT photo_id FROM product_photos WHERE product_id=? ORDER BY position", (product_id,)).fetchall()
-        reviews = conn.execute("""SELECT rv.stars, rv.comment, buyer.full_name AS buyer FROM seller_reviews rv
+        reviews = conn.execute(f"""SELECT rv.stars, rv.comment, buyer.full_name AS buyer FROM seller_reviews rv
             JOIN purchases pu ON pu.purchase_id=rv.purchase_id JOIN products p ON p.product_id=pu.product_id
-            JOIN students buyer ON buyer.student_id=pu.buyer_id WHERE p.seller_id=?
+            JOIN students buyer ON buyer.student_id=pu.buyer_id WHERE p.seller_id=? AND {profiles.completed_sql()}
             ORDER BY rv.created_at DESC LIMIT 50""", (product["seller_id"],)).fetchall()
-        rating = conn.execute("""SELECT ROUND(AVG(rv.stars),1), COUNT(*) FROM seller_reviews rv
+        rating = conn.execute(f"""SELECT ROUND(AVG(rv.stars),1), COUNT(*) FROM seller_reviews rv
             JOIN purchases pu ON pu.purchase_id=rv.purchase_id JOIN products p ON p.product_id=pu.product_id
-            WHERE p.seller_id=?""", (product["seller_id"],)).fetchone()
+            WHERE p.seller_id=? AND {profiles.completed_sql()}""", (product["seller_id"],)).fetchone()
         product_rating = conn.execute("SELECT ROUND(AVG(stars),1), COUNT(*) FROM product_ratings WHERE product_id=?", (product_id,)).fetchone()
         user = auth.current_student()
         my_rating = conn.execute("SELECT stars FROM product_ratings WHERE product_id=? AND student_id=?",
@@ -513,14 +514,20 @@ def review_purchase(purchase_id):
         if not 1 <= stars <= 5 or len(comment) > 500:
             raise ValueError
         with connect() as conn:
-            purchase = conn.execute("SELECT buyer_id FROM purchases WHERE purchase_id=?", (purchase_id,)).fetchone()
+            purchase = conn.execute(f"""SELECT pu.buyer_id, p.seller_id, {profiles.completed_sql()} AS eligible
+                FROM purchases pu JOIN products p ON p.product_id=pu.product_id
+                WHERE pu.purchase_id=? FOR UPDATE OF pu""", (purchase_id,)).fetchone()
             if not purchase or purchase["buyer_id"] != auth.current_student()["student_id"]:
                 return render_template("error.html", title="Review unavailable", message="Only the buyer can review this purchase."), 403
+            if purchase['buyer_id'] == purchase['seller_id'] or not purchase['eligible']:
+                return render_template('error.html', title='Review unavailable',
+                    message='Only completed purchases from another seller can be reviewed.'), 409
             conn.execute("""INSERT INTO seller_reviews (purchase_id, stars, comment) VALUES (?, ?, ?)
                 ON CONFLICT (purchase_id) DO UPDATE SET stars=EXCLUDED.stars, comment=EXCLUDED.comment""", (purchase_id, stars, comment))
     except ValueError:
         return render_template("error.html", title="Invalid review", message="Choose 1–5 stars and keep your review under 500 characters."), 400
-    return redirect(url_for("sales", notice="Review saved"), code=303)
+    return redirect(url_for('profiles.dashboard', section='purchases', notice='Review saved')
+                    if request.form.get('return_view') == 'profile' else url_for("sales", notice="Review saved"), code=303)
 
 
 @app.get("/cart")
@@ -719,10 +726,11 @@ def my_listings():
     with connect() as conn:
         rows = conn.execute(
             """
-            SELECT p.product_id, p.product_name,
+            SELECT p.product_id, p.seller_id, p.listed_at, p.product_name,
                    p.description, p.price,
                    p.item_condition, p.status,
                    c.category_name,
+                   (SELECT student_id FROM product_bookings b WHERE b.product_id=p.product_id AND b.expires_at>CURRENT_TIMESTAMP) AS booked_by,
                    (SELECT photo_id FROM product_photos ph WHERE ph.product_id=p.product_id ORDER BY position LIMIT 1) AS photo_id
             FROM products p
             JOIN categories c
@@ -753,6 +761,7 @@ def edit_listing(product_id):
             WHERE product_id = ?
               AND seller_id = ?
               AND status = 'Available'
+              AND NOT EXISTS (SELECT 1 FROM purchases pu WHERE pu.product_id=products.product_id)
             """,
             (product_id, user["student_id"])
         ).fetchone()
@@ -822,6 +831,7 @@ def update_listing(product_id):
                 WHERE product_id = ?
                   AND seller_id = ?
                   AND status = 'Available'
+                  AND NOT EXISTS (SELECT 1 FROM purchases pu WHERE pu.product_id=products.product_id)
                 """,
                 (
                     name, description, category_id,
@@ -866,6 +876,7 @@ def delete_listing(product_id):
             WHERE product_id = ?
               AND seller_id = ?
               AND status = 'Available'
+              AND NOT EXISTS (SELECT 1 FROM purchases pu WHERE pu.product_id=products.product_id)
             """,
             (product_id, user["student_id"])
         )

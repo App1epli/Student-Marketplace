@@ -22,7 +22,7 @@
   <div class="listing-body">
     <div class="card-price-row"><div class="price">{{ r.price|money }}</div><span class="card-condition">{{ _(r.item_condition) }}</span></div>
     <h3><a href="{{ url_for('item_detail', product_id=r.product_id) }}">{{ r.product_name }}</a></h3>
-    <div class="card-seller"><span>{{ r.seller }}</span><span class="seller-rating">{% if r.rating %}<span class="seller-star">★</span> {{ r.rating }}{% else %}{{ _('New seller') }}{% endif %}</span></div>
+    <div class="card-seller"><a href="{{ url_for('profiles.seller', student_id=r.seller_id) }}">{{ r.seller }}</a><span class="seller-rating">{% if r.rating %}<span class="seller-star">★</span> {{ r.rating }}{% else %}{{ _('New seller') }}{% endif %}</span></div>
     <a class="card-rating" href="{{ url_for('item_detail', product_id=r.product_id) }}#product-rating-{{ r.product_id }}">{{ icon('star') }}{% if r.product_rating_count %}{{ r.product_rating }} · {{ count_label('rating', r.product_rating_count) }}{% else %}{{ _('Rate this item') }}{% endif %}</a>
     <details class="card-details"><summary>{{ _('Details') }}</summary><p>{{ r.description }}</p><a href="{{ url_for('item_detail', product_id=r.product_id) }}">{{ _('View item') }} →</a>{{ product_stars(r.product_id, r.product_rating, r.product_rating_count, r.my_stars, 'catalog') }}{% if own %}{{ sale_controls(r.product_id, r.seller_id, r.status) }}{% endif %}</details>
   </div>

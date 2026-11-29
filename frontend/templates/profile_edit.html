@@ -1,0 +1,19 @@
+{% extends 'base.html' %}
+{% from 'profile_components.html' import avatar with context %}
+{% block content %}
+<section class="panel account-edit">
+  <a class="back-link" href="{{ url_for('profiles.dashboard') }}">{{ _('Back to my profile') }}</a>
+  <h1>{{ _('Edit profile') }}</h1>
+  <p class="subtle">{{ _('Your name, biography and avatar are public. Your study details and email remain private.') }}</p>
+  {% if error %}<div class="checkout-error" role="alert" tabindex="-1">{{ _(error) }}</div>{% endif %}
+  <form method="post" enctype="multipart/form-data" action="{{ url_for('profiles.edit') }}" class="account-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="account-avatar-editor">{{ avatar(person, true) }}<div><label for="avatar">{{ _('Profile photo') }}</label><input type="file" name="avatar" id="avatar" accept="image/jpeg,image/png,image/webp" aria-describedby="avatar-help"><p class="hint" id="avatar-help">{{ _('One JPG, PNG or WebP image, up to 1 MB. Initials are used when no photo is set.') }}</p>{% if person.avatar_id %}<label class="account-check"><input type="checkbox" name="remove_avatar" value="1">{{ _('Remove current avatar') }}</label>{% endif %}</div></div>
+    <label for="full-name">{{ _('Full name') }}</label><input id="full-name" name="full_name" value="{{ form.full_name }}" minlength="2" maxlength="120" autocomplete="name" required>
+    <label for="biography">{{ _('Short biography') }}</label><textarea id="biography" name="biography" rows="4" maxlength="500" aria-describedby="biography-help">{{ form.biography }}</textarea><p class="hint" id="biography-help">{{ _('Tell other students a little about yourself. Maximum 500 characters.') }}</p>
+    <div class="form-grid"><div><label for="study-program">{{ _('Study program') }}</label><input id="study-program" name="study_program" value="{{ form.study_program }}" minlength="2" maxlength="120" required></div><div><label for="study-year">{{ _('Study year') }}</label><select id="study-year" name="study_year" required>{% for year in range(1,5) %}<option value="{{ year }}" {% if form.study_year|string == year|string %}selected{% endif %}>{{ _('Year {year}', year=year) }}</option>{% endfor %}</select></div></div>
+    <p class="hint">{{ _('Email and student identifiers cannot be changed here.') }}</p>
+    <div class="account-actions"><button type="submit">{{ _('Save profile') }}</button><a class="button secondary" href="{{ url_for('profiles.dashboard') }}">{{ _('Cancel') }}</a></div>
+  </form>
+</section>
+{% endblock %}

@@ -28,8 +28,14 @@ def current_student():
         try:
             with database.connect() as conn:
                 g.student = conn.execute(
-                    f"SELECT {STUDENT_COLUMNS} FROM students WHERE student_id=?",
+                    f"SELECT {', '.join('s.' + field.strip() for field in STUDENT_COLUMNS.split(','))}, "
+                    "COALESCE(c.session_version,0) AS auth_session_version, sp.avatar_id FROM students s "
+                    "LEFT JOIN student_credentials c ON c.student_id=s.student_id "
+                    "LEFT JOIN student_profiles sp ON sp.student_id=s.student_id WHERE s.student_id=?",
                     (session["student_id"],)).fetchone()
+                if g.student and g.student['auth_session_version'] != session.get('session_version', 0):
+                    session.clear()
+                    g.student = None
         except Exception:
             g.student = None
     return g.student
@@ -38,8 +44,11 @@ def current_student():
 def login_required(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
-        if current_student() is None:
+        student = current_student()
+        if student is None:
             return redirect(url_for("auth.login", next=request.path))
+        # Share the resolved identity with legacy and current route modules.
+        g.student = student
         return view(*args, **kwargs)
     return wrapped
 
@@ -125,7 +134,7 @@ def login():
     try:
         with database.connect() as conn:
             credential = conn.execute(
-                "SELECT student_id, password_hash FROM student_credentials WHERE email=?",
+                "SELECT student_id, password_hash, session_version FROM student_credentials WHERE email=?",
                 (email,)).fetchone()
     except database.psycopg2.Error:
         return render_template("login.html", title="Log in",
@@ -140,6 +149,7 @@ def login():
     guest_cart = session.get("guest_cart", [])
     session.clear()
     session["student_id"] = student
+    session['session_version'] = credential['session_version']
     session["guest_cart"] = guest_cart
     from backend.cart import sync_guest_cart
     sync_guest_cart(student)
