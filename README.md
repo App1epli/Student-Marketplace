@@ -192,3 +192,13 @@ Demo rewards are disabled by default and are restricted to isolated local
 `loyalty_*` databases. Production simulated checkout does not earn or spend points.
 Database migrations are now an explicit release step; the static build does not
 apply migrations automatically.
+
+## User Profile & Seller Dashboard
+
+See [profile implementation and local demo instructions](docs/user-profile-dashboard.md).
+The dashboard reuses existing listings, purchases, reviews and rewards. Public
+seller profiles expose a separate restricted projection. **Migration 012 must be
+applied before deploying this version** because authenticated account queries use
+its schema; coordinate any shared database upgrade separately before merging to
+an automatically deployed branch. The local demo launcher never uses the shared
+Neon database.

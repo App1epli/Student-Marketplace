@@ -1,0 +1,60 @@
+{% macro avatar(person, large=false) -%}
+<span class="account-avatar{{ ' account-avatar-large' if large else '' }}">
+  {% if person.avatar_id %}<img src="{{ url_for('profiles.avatar', avatar_id=person.avatar_id) }}" alt="{{ _('Avatar of {name}', name=person.full_name) }}" width="96" height="96">
+  {% else %}<span aria-hidden="true">{{ profile_initials(person.full_name) }}</span><span class="sr-only">{{ _('Avatar of {name}', name=person.full_name) }}</span>{% endif %}
+</span>
+{%- endmacro %}
+
+{% macro stat(label, value, note='') -%}
+<div class="panel account-stat"><span>{{ _(label) }}</span><strong>{{ value }}</strong>{% if note %}<small>{{ _(note) }}</small>{% endif %}</div>
+{%- endmacro %}
+
+{% macro thumbnail(item) -%}
+<a class="account-thumb" href="{{ url_for('item_detail', product_id=item.product_id) }}" aria-label="{{ _('View {item}', item=item.product_name) }}">
+{% if item.photo_id %}<img src="{{ url_for('product_photo', photo_id=item.photo_id) }}" alt="" loading="lazy">
+{% elif sample_image(item.product_name, item.category_name) %}<img src="{{ sample_image(item.product_name, item.category_name) }}" alt="{{ _('Sample photo') }}" loading="lazy">
+{% else %}<span>{{ _('No photo') }}</span>{% endif %}</a>
+{%- endmacro %}
+
+{% macro managed_card(item) -%}
+<article class="listing managed-listing">
+  <a class="managed-photo" href="{{ url_for('item_detail', product_id=item.product_id) }}">
+    {% if item.photo_id %}<img src="{{ url_for('product_photo', photo_id=item.photo_id) }}" alt="{{ item.product_name }}" loading="lazy">
+    {% elif sample_image(item.product_name, item.category_name) %}<img src="{{ sample_image(item.product_name, item.category_name) }}" alt="{{ _('Sample photo: {item}', item=item.product_name) }}" loading="lazy"><span class="sample-photo-label">{{ _('Sample photo') }}</span>{% endif %}
+  </a>
+  <div class="managed-content">
+    <span class="badge">{{ _('Reserved' if item.status == 'Available' and item.booked_by else 'Hidden' if item.status == 'Removed' else item.status) }}</span>
+    <h3><a href="{{ url_for('item_detail', product_id=item.product_id) }}">{{ item.product_name }}</a></h3>
+    <p class="hint">{{ _(item.category_name) }}{% if item.listed_at %} · {{ _('Published') }} <time datetime="{{ item.listed_at.isoformat() }}">{{ item.listed_at.strftime('%d.%m.%Y') }}</time>{% endif %}</p>
+    <p>{{ item.description }}</p><div class="price">{{ item.price|money }}</div>
+    <div class="management-actions">
+      {% if item.status == 'Available' %}
+        <a class="button secondary" href="{{ url_for('edit_listing', product_id=item.product_id) }}">{{ _('Edit') }}</a>
+        <a class="button secondary" href="{{ url_for('promote_listing', product_id=item.product_id) }}">{{ _('Promote') }}</a>
+        <details class="account-confirm"><summary>{{ _('Withdraw from sale') }}</summary>
+          <p>{{ _('Hide this listing? Existing order and message history will be retained. Any active booking will be cancelled.') }}</p>
+          <form method="post" action="{{ url_for('delete_listing', product_id=item.product_id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit" class="secondary">{{ _('Confirm withdrawal') }}</button></form>
+        </details>
+      {% elif item.status == 'Removed' %}<form method="post" action="{{ url_for('listing_availability', product_id=item.product_id, action='restore') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit">{{ _('List for sale again') }}</button></form>
+      {% else %}<p class="hint">{{ _('This item has been sold.') }}</p>{% endif %}
+    </div>
+  </div>
+</article>
+{%- endmacro %}
+
+{% macro rating_summary(rating) -%}
+<div class="account-rating"><div><strong>{{ rating.average if rating.average is not none else '—' }}</strong><span>{{ _('Average seller rating') }}</span><small>{{ _('{count} received reviews', count=rating.count) }}</small></div>
+<ol class="rating-distribution" aria-label="{{ _('Rating distribution') }}">{% for row in rating.distribution %}<li><span>{{ _('{stars} stars', stars=row.stars) }}</span><span class="rating-track" aria-hidden="true"><span style="width:{{ row.percent }}%"></span></span><span>{{ row.count }}</span></li>{% endfor %}</ol></div>
+{%- endmacro %}
+
+{% macro review_entries(entries) -%}
+<div class="account-reviews">{% for review in entries %}<article class="account-review"><div><strong>{{ review.reviewer }}</strong><span aria-label="{{ _('{stars} out of 5 stars', stars=review.stars) }}">{{ '★' * review.stars }}{{ '☆' * (5-review.stars) }}</span></div><p>{{ review.comment or _('Buyer left a star rating.') }}</p><small>{{ review.product_name }} · <time datetime="{{ review.created_at.isoformat() }}">{{ review.created_at.strftime('%d.%m.%Y') }}</time></small></article>{% else %}<p class="subtle">{{ _('No eligible seller reviews yet.') }}</p>{% endfor %}</div>
+{%- endmacro %}
+
+{% macro pagination(page, has_next, section, status='all', period='all', public_id=none) -%}
+{% if page > 1 or has_next %}<nav class="account-pagination" aria-label="{{ _('Dashboard pages') }}">
+{% if page > 1 %}<a class="button secondary" href="{{ url_for('profiles.seller', student_id=public_id, page=page-1) if public_id else url_for('profiles.dashboard', section=section, page=page-1, status=status, period=period) }}">{{ _('Previous page') }}</a>{% endif %}
+<span>{{ _('Page {number}', number=page) }}</span>
+{% if has_next %}<a class="button secondary" href="{{ url_for('profiles.seller', student_id=public_id, page=page+1) if public_id else url_for('profiles.dashboard', section=section, page=page+1, status=status, period=period) }}">{{ _('Next page') }}</a>{% endif %}
+</nav>{% endif %}
+{%- endmacro %}

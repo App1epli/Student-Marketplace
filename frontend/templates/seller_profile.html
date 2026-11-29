@@ -1,0 +1,13 @@
+{% extends 'base.html' %}
+{% from 'profile_components.html' import avatar, rating_summary, review_entries, pagination with context %}
+{% from 'marketplace_card.html' import product_card with context %}
+{% block content %}
+<div class="account-page">
+  <a class="back-link" href="/">{{ _('← Back to marketplace') }}</a>
+  <section class="panel account-header">{{ avatar(person,true) }}<div class="account-identity"><div class="eyebrow">{{ _('Public seller profile') }}</div><h1>{{ person.full_name }}</h1>{% if person.biography %}<p class="account-bio">{{ person.biography }}</p>{% else %}<p class="subtle">{{ _('This seller has not added a biography yet.') }}</p>{% endif %}<p>{{ _('Seller rating') }}: {{ rating.average if rating.average is not none else '—' }} · {{ _('{count} received reviews', count=rating.count) }} · {{ _('{count} public listings',count=public_count) }}</p></div>
+  {% if current_user and current_user.student_id==person.student_id %}<a class="button secondary" href="{{ url_for('profiles.dashboard') }}">{{ _('Back to my profile') }}</a>{% elif entries %}{% if current_user %}<form method="post" action="{{ url_for('messenger.start') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="product_id" value="{{ entries[0].product_id }}"><button type="submit">{{ _('Contact seller') }}</button></form>{% else %}<a class="button" href="{{ url_for('auth.login',next=request.path) }}">{{ _('Log in to contact seller') }}</a>{% endif %}{% else %}<p class="hint">{{ _('Contact this seller through an existing conversation or one of their listings.') }}</p>{% endif %}
+  </section>
+  <section><h2>{{ _('Public listings') }}</h2><div class="catalog">{% for item in entries %}{{ product_card(item) }}{% else %}<div class="panel empty"><h3>{{ _('No public listings at the moment') }}</h3><p>{{ _('Check back later for new student finds.') }}</p></div>{% endfor %}</div>{{ pagination(page,has_next,'listings',public_id=person.student_id) }}</section>
+  <section class="panel"><h2>{{ _('Reviews received') }}</h2>{{ rating_summary(rating) }}{{ review_entries(feedback) }}{% if rating.count>feedback|length %}<p class="hint">{{ _('Showing the latest {count} reviews.',count=feedback|length) }}</p>{% endif %}</section>
+</div>
+{% endblock %}
