@@ -167,12 +167,33 @@ class DatabaseConnection:
 def connect(url: str | None = None) -> DatabaseConnection:
     if psycopg2 is None:
         raise RuntimeError("PostgreSQL driver is missing. Run: python -m pip install -r requirements.txt")
+    target = url or database_url()
+    demo = os.environ.get("LOYALTY_DEMO_MODE") == "1"
+    if demo:
+        # Fail before connecting, including session bootstrap and non-reward
+        # writes. Merely selecting a Git branch never isolates a Neon database.
+        settings = psycopg2.extensions.parse_dsn(target)
+        host = settings.get("host", "")
+        if (os.environ.get("VERCEL") or not settings.get("dbname", "").startswith("loyalty_")
+                or not (host in ("127.0.0.1", "localhost", "::1") or host.startswith("/"))
+                or settings.get("hostaddr", "127.0.0.1") not in ("127.0.0.1", "::1")):
+            raise RuntimeError("Demo rewards require an isolated local loyalty database.")
     try:
-        raw = psycopg2.connect(url or database_url(), connect_timeout=15)
+        raw = psycopg2.connect(target, connect_timeout=15)
     except psycopg2.OperationalError as exc:
         raise RuntimeError(
             "Cannot connect to PostgreSQL. Check DATABASE_URL and database availability."
         ) from exc
+    if demo:
+        try:
+            with raw.cursor() as cursor:
+                cursor.execute("SELECT inet_server_addr()::text")
+                if cursor.fetchone()[0] not in (None, "127.0.0.1", "127.0.0.1/32", "::1", "::1/128"):
+                    raise RuntimeError("Demo rewards require an isolated local loyalty database.")
+            raw.rollback()
+        except Exception:
+            raw.close()
+            raise
     return DatabaseConnection(raw)
 
 

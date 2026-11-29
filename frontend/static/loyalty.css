@@ -1,0 +1,46 @@
+/* Rewards extend the shared Plum & Apricot components. */
+.rewards-page { display: grid; gap: 24px; }
+.rewards-heading { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+.rewards-heading h1 { margin: 6px 0; font-size: clamp(28px, 4vw, 40px); }
+.reward-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.reward-card h2 { font-size: 14px; font-weight: 600; margin: 0 0 16px; }
+.reward-number { display: block; font-family: Manrope, Inter, sans-serif; font-size: clamp(32px, 4vw, 48px); line-height: 1.2; overflow-wrap: anywhere; }
+.reward-card-primary { background: var(--primary); color: #fff; }
+.reward-card-primary h2 { color: #fff; }
+.reward-card-primary .reward-browse { color: var(--plum-900); background: var(--apricot-100); margin-top: 10px; }
+.reward-card small { display: block; color: var(--plum-700); }
+.reward-explainer h2, .reward-history h2, .reward-demo-orders h2 { margin-top: 0; font-size: 21px; }
+.reward-explainer ul { padding-left: 22px; display: grid; gap: 12px; color: #515151; font-size: 14px; line-height: 1.6; }
+.reward-entries { list-style: none; padding: 0; margin: 0; }
+.reward-entry { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 20px 0; border-top: 1px solid var(--line); }
+.reward-entry-copy, .reward-entry-result { min-width: 0; display: grid; gap: 6px; overflow-wrap: anywhere; }
+.reward-entry-copy a { color: var(--primary); font-size: 13px; }
+.reward-entry small { color: #626262; font-size: 12px; }
+.reward-entry-result { text-align: right; }
+.reward-entry-result strong { font-size: 20px; white-space: nowrap; }
+.reward-entry-result span { font-size: 12px; font-weight: 400; }
+.reward-positive { color: #236349; }
+.reward-pagination, .reward-demo-order { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.reward-pagination { padding-top: 20px; }
+.reward-demo-order { border-top: 1px solid var(--line); padding: 16px 0; overflow-wrap: anywhere; }
+.reward-demo-order form { flex-shrink: 0; margin: 0; }
+.reward-demo-order button, .reward-actions button { min-height: 44px; }
+.profile-rewards { display: inline-block; color: var(--plum-700); font-size: 11px; padding: 4px 0; }
+.reward-checkout { margin: 24px 0; padding: 20px; border: 1px solid var(--plum-200); background: var(--plum-50); border-radius: 16px; }
+.reward-checkout h2 { font-size: 18px; margin-top: 0; }
+.reward-checkout p { font-size: 13px; line-height: 1.6; }
+.reward-checkout input[type=number] { width: 100%; max-width: 220px; }
+.reward-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.reward-feedback-error { color: #9c263f; }
+.reward-product-hint { padding: 12px 16px; border-radius: 12px; background: var(--plum-50); color: var(--plum-900); font-size: 13px; line-height: 1.6; }
+@media (max-width: 1000px) { .reward-cards { grid-template-columns: 1fr; } .reward-card { padding: 24px; } }
+@media (max-width: 600px) {
+  .rewards-page { gap: 16px; }
+  .rewards-heading { align-items: flex-start; flex-direction: column; gap: 8px; }
+  .reward-entry { gap: 12px; align-items: flex-start; }
+  .reward-entry-result strong { font-size: 17px; }
+  .reward-entry-result small { max-width: 120px; }
+  .reward-demo-order { align-items: flex-start; flex-direction: column; }
+  .reward-pagination { flex-wrap: wrap; }
+  .reward-checkout { padding: 16px; }
+}
