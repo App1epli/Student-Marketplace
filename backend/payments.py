@@ -43,13 +43,19 @@ def demo_buyer_id(form):
     return positive_id(form.get("buyer_id"))
 
 
-def complete_purchase(conn, *, product_id, buyer_id, method, reference, card_id=None, wallet_hash=None, outcome="approved", authenticated_buyer_id=None):
+def complete_purchase(conn, *, product_id, buyer_id, method, reference, card_id=None, wallet_hash=None, outcome="approved", authenticated_buyer_id=None, reward_points=0):
     """Create a demo purchase atomically; a replay returns the original receipt.
 
     The caller owns the transaction. Amounts and availability always come from
     PostgreSQL. Declined attempts raise before any purchase or stock change.
     """
     product_id, buyer_id = positive_id(product_id), positive_id(buyer_id)
+    from backend import loyalty
+    from backend.loyalty_rules import LoyaltyError, points
+    reward_points = points(reward_points)
+    rewards_demo = loyalty.demo_enabled(conn)
+    if reward_points and (not rewards_demo or authenticated_buyer_id != buyer_id):
+        raise LoyaltyError("Rewards are unavailable for this purchase.", 409)
     try:
         reference = str(UUID(str(reference)))
     except (ValueError, TypeError, AttributeError):
@@ -78,6 +84,8 @@ def complete_purchase(conn, *, product_id, buyer_id, method, reference, card_id=
     if existing:
         if (existing["product_id"], existing["buyer_id"], existing["payment_method"]) != (product_id, buyer_id, method):
             raise CheckoutError("This checkout was already used. Open a new checkout.", 409)
+        if existing["reward_points_redeemed"] != reward_points:
+            raise LoyaltyError("This checkout already has a different reward redemption.", 409)
         return reference
 
     product = conn.execute("SELECT * FROM products WHERE product_id=? FOR UPDATE", (product_id,)).fetchone()
@@ -95,7 +103,7 @@ def complete_purchase(conn, *, product_id, buyer_id, method, reference, card_id=
 
     fee, payout = calculate_seller_amounts(product["price"])
 
-    conn.execute(
+    purchase = conn.execute(
         """
         INSERT INTO purchases (
             buyer_id,
@@ -109,7 +117,7 @@ def complete_purchase(conn, *, product_id, buyer_id, method, reference, card_id=
             seller_payout,
             commission_rate
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING purchase_id
         """,
         (
             buyer_id,
@@ -123,7 +131,10 @@ def complete_purchase(conn, *, product_id, buyer_id, method, reference, card_id=
             payout,
             COMMISSION_RATE
         )
-    )
+    ).fetchone()
+
+    if rewards_demo and authenticated_buyer_id == buyer_id:
+        loyalty.enroll_demo_purchase(conn, purchase["purchase_id"], buyer_id, reward_points)
 
     changed = conn.execute("UPDATE products SET status='Sold' WHERE product_id=? AND status='Available'", (product_id,)).rowcount
     if changed != 1:

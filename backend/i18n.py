@@ -21,6 +21,10 @@ CATALOGS = {code: json.loads((Path(__file__).parent / "locales" / f"{code}.json"
 
 # Keep the browser payload limited to wallet, photo and chat feedback.
 CLIENT_MESSAGES = frozenset({
+    'points',
+    'Updating reward summary…',
+    'Could not update rewards. Please try again.',
+    'Applied {points} reward points.',
     '+ Add card',
     'Add a card to continue',
     'Add a card to unlock the purchase button.',

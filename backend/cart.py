@@ -4,6 +4,7 @@ Supports authenticated students (PostgreSQL cart_items table with foreign keys)
 and guest sessions (Flask session cookie).
 """
 from __future__ import annotations
+from decimal import Decimal
 
 from flask import session
 from backend import database
@@ -82,14 +83,14 @@ def remove_from_cart(product_id: int, student_id: int | None) -> None:
         session.modified = True
 
 
-def get_cart_details(student_id: int | None) -> tuple[list[dict], float]:
+def get_cart_details(student_id: int | None) -> tuple[list[dict], Decimal]:
     """
     Return list of full product dicts in cart and total price.
     Also automatically cleans up any products that have been deleted or sold.
     """
     product_ids = get_cart_product_ids(student_id)
     if not product_ids:
-        return [], 0.0
+        return [], Decimal("0.00")
 
     with database.connect() as conn:
         placeholders = ", ".join(["?"] * len(product_ids))
@@ -109,7 +110,7 @@ def get_cart_details(student_id: int | None) -> tuple[list[dict], float]:
         rows = conn.execute(query, tuple(product_ids)).fetchall()
 
     items = [dict(r) for r in rows]
-    total_price = sum(float(item["price"]) for item in items if item["status"] == "Available")
+    total_price = sum((item["price"] for item in items if item["status"] == "Available"), Decimal("0.00"))
     return items, total_price
 
 

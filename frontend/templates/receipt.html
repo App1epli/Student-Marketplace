@@ -3,12 +3,16 @@
 <div class="receipt-wrap"><div class="demo-banner"><span class="demo-label">{{ _("DEMO RECEIPT") }}</span><span>{{ _("For your class project. No real money was transferred.") }}</span></div>
 <section class="panel receipt-panel"><div class="receipt-icon" aria-hidden="true">✓</div>
 <div class="eyebrow">{{ _("Order #") }}{{ purchase.purchase_id }}</div>
-<h1>{{ _('Demo payment successful' if purchase.payment_status == 'Demo paid' else 'Order confirmed') }}</h1>
-<p class="subtle">{{ _('Your simulated payment is complete. The item is now marked sold.' if purchase.payment_status == 'Demo paid' else 'Your order is recorded. Payment is still pending.') }}</p>
-<span class="badge {{ 'sold' if purchase.payment_status != 'Demo paid' else '' }}">{{ _('Pending payment' if purchase.payment_status == 'Pending' else purchase.payment_status) }}</span>
+<h1>{{ _('Simulated refund completed' if purchase.loyalty_state == 'refunded' else 'Demo payment successful' if purchase.payment_status == 'Demo paid' else 'Order confirmed') }}</h1>
+<p class="subtle">{{ _('The simulated order was refunded. Reward adjustments are recorded in your history.' if purchase.loyalty_state == 'refunded' else 'Your simulated payment is complete. The item is now marked sold.' if purchase.payment_status == 'Demo paid' else 'Your order is recorded. Payment is still pending.') }}</p>
+<span class="badge {{ 'sold' if purchase.payment_status != 'Demo paid' else '' }}">{{ _('Refunded' if purchase.loyalty_state == 'refunded' else 'Pending payment' if purchase.payment_status == 'Pending' else purchase.payment_status) }}</span>
 {% if purchase.card_last4 %}<p class="subtle">{{ _("Demo card · ••••") }} {{ purchase.card_last4 }}</p>{% endif %}
-<div class="receipt-amount">{{ purchase.agreed_price|money }}</div>
+<div class="receipt-amount">{{ (purchase.reward_money_paid if purchase.loyalty_mode != 'none' else purchase.agreed_price)|money }}</div>
 <dl class="summary-details receipt-details"><div><dt>{{ _("Item") }}</dt><dd>{{ purchase.product_name }}</dd></div><div><dt>{{ _("Buyer") }}</dt><dd>{{ purchase.buyer }}</dd></div><div><dt>{{ _("Seller") }}</dt><dd>{{ purchase.seller }}</dd></div><div><dt>{{ _("Payment method") }}</dt><dd>{{ _('Bank transfer (demo)' if purchase.payment_method == 'Bank Transfer' and purchase.payment_status == 'Demo paid' else purchase.payment_method) }}</dd></div><div><dt>{{ _("Date") }}</dt><dd>{{ purchase.purchase_date.strftime('%d %b %Y, %H:%M' if language == 'en' else '%d.%m.%Y, %H:%M') }}</dd></div><div><dt>{{ _("Reference") }}</dt><dd class="receipt-reference">{{ purchase.payment_reference }}</dd></div></dl>
+{% if purchase.loyalty_mode != 'none' %}
+<section class="reward-checkout"><h2>{{ _('Your reward summary') }}</h2><p>{{ _('Simulated' if purchase.loyalty_mode == 'demo' else 'Verified') }} · {{ _(reward_state_labels[purchase.loyalty_state]) }}</p><dl class="summary-details"><div><dt>{{ _('Original item price') }}</dt><dd>{{ purchase.agreed_price|money }}</dd></div><div><dt>{{ _('Amount paid after rewards') }}</dt><dd>{{ purchase.reward_money_paid|money }}</dd></div><div><dt>{{ _('Points redeemed') }}</dt><dd>{{ purchase.reward_points_redeemed }}</dd></div>{% for entry in reward_entries %}{% if entry.transaction_type != 'REDEEM' %}<div><dt>{{ _(reward_transaction_labels[entry.transaction_type]) }}</dt><dd>{{ entry.points|abs }}</dd></div>{% endif %}{% endfor %}</dl>
+{% if purchase.loyalty_state == 'pending' %}<p>{{ _('Cashback pending verification') }}</p>{% endif %}<p>{{ _('Available points') }}: <strong>{{ reward_summary.available }}</strong></p><a href="{{ url_for('loyalty.dashboard') }}">{{ _('View reward history') }} →</a></section>
+{% else %}<p class="hint">{{ _('No account rewards were earned or redeemed for this purchase.') }}</p>{% endif %}
 <div class="receipt-actions"><a class="button" href="/sales">{{ _("View purchase history") }}</a><a class="button secondary" href="/">{{ _("Continue browsing") }}</a><button class="print-receipt secondary" type="button" id="print-receipt" hidden>{{ _("Print receipt") }}</button></div>
 </section></div>
 <script src="/static/receipt.js" defer></script>

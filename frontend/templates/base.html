@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/static/fonts/fonts.css">
   <link rel="stylesheet" href="/static/styles.css">
   <link rel="stylesheet" href="/static/marketplace.css">
+  <link rel="stylesheet" href="/static/loyalty.css">
   <meta name="csrf-token" content="{{ csrf_token() }}">
   <script id="i18n-messages" type="application/json">{{ client_translations|tojson }}</script>
   <script src="/static/i18n.js"></script>
@@ -20,6 +21,7 @@
   <nav class="side-nav" aria-label="{{ _('Main navigation') }}">
     <a class="{{ 'active' if request.path == '/' and not request.args.get('scope') or request.path.startswith('/items') else '' }}" href="/">{{ icon('layout-grid') }} <span>{{ _('Marketplace') }}</span></a>
     <a class="{{ 'active' if request.path == '/sales' else '' }}" href="/sales">{{ icon('receipt') }} <span>{{ _('Purchases & ratings') }}</span></a>
+    <a class="{{ 'active' if request.path.startswith('/rewards') else '' }}" href="{{ url_for('loyalty.dashboard') }}">{{ icon('heart') }} <span>{{ _('Rewards') }}</span></a>
     <a class="{{ 'active' if request.path.startswith('/messenger') or request.path.startswith('/messages') else '' }}" href="{{ url_for('messenger.index') }}">{{ icon('message-square') }} <span>{{ _('Messages') }}</span></a>
     {% if is_admin %}
     <a class="{{ 'active' if request.path.startswith('/admin') else '' }}" href="{{ url_for('admin.dashboard') }}">{{ icon('shield-check') }} <span>{{ _('Admin Dashboard') }}</span></a>
@@ -34,7 +36,7 @@
     <div class="sidebar-profile">
       {% if current_user %}
       <span class="profile-avatar">{{ current_user.full_name[0] }}</span>
-      <div><strong>{{ current_user.full_name }}</strong><small>{{ _('Administrator' if is_admin else 'Student account') }}</small></div>
+      <div><strong>{{ current_user.full_name }}</strong><small>{{ _('Administrator' if is_admin else 'Student account') }}</small>{% if reward_summary %}<a class="profile-rewards" href="{{ url_for('loyalty.dashboard') }}">{{ _('{points} reward points', points=reward_summary.available) }}</a>{% endif %}</div>
       <form method="post" action="{{ url_for('auth.logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="logout-button" aria-label="{{ _('Log out') }}" title="{{ _('Log out') }}">{{ icon('log-out') }}</button></form>
       {% else %}
       <span class="profile-avatar">S</span><div><strong>{{ _('Welcome, student') }}</strong><small><a href="{{ url_for('auth.login') }}">{{ _('Log in') }}</a> · <a href="{{ url_for('auth.register') }}">{{ _('Join campus') }}</a></small></div>

@@ -19,7 +19,7 @@
   let dialogBuyer = '';
 
   const display = (message = '', error = false) => {
-    const usable = Boolean(buyer.value && card && !card.expired && !busy && !submitting);
+    const usable = Boolean(buyer.value && card && !card.expired && !busy && !submitting && form.dataset.rewardBusy !== 'true');
     cardId.value = usable ? card.card_id : '';
     pay.disabled = !usable;
     pay.textContent = submitting ? t('Processing demo order…') : usable ? t('Pay with demo card · {total}', { total: pay.dataset.total }) : t('Add a card to continue');
@@ -66,6 +66,7 @@
     }
   };
 
+  form.addEventListener('reward-updated', () => display());
   buyer.addEventListener('change', () => {
     if (dialog.open) dialog.close();
     loadCard();
@@ -157,7 +158,7 @@
   });
 
   form.addEventListener('submit', event => {
-    if (!card || card.expired || busy || submitting || !cardId.value) {
+    if (!card || card.expired || busy || submitting || form.dataset.rewardBusy === 'true' || !cardId.value) {
       event.preventDefault();
       display(t('Add a valid card before buying this item.'), true);
       return;

@@ -14,6 +14,7 @@
     <div class="tags"><span class="tag">{{ _(product.category_name) }}</span><span class="badge">{{ _(product.status) }}</span></div>
     <h1>{{ product.product_name }}</h1><p class="price">{{ product.price|money }}</p>
     <p class="item-description">{{ product.description }}</p><p class="subtle">{{ _('Condition:') }} {{ _(product.item_condition) }}</p>
+    {% if product.status == 'Available' and (not current_user or current_user.student_id != product.seller_id) %}<p class="reward-product-hint">{{ _('Earn up to {points} reward points with an eligible purchase.', points=estimate_cashback(product.price)) }}<br><small>{{ _('Cashback depends on the final amount paid. Demo rewards require isolated demo mode.') }}</small></p>{% endif %}
     {{ saved_actions(product) }}
     <div class="item-actions">
       {% if product.status == 'Available' and (not product.booked_by or current_user and product.booked_by == current_user.student_id) and (not current_user or product.seller_id != current_user.student_id) %}

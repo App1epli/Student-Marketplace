@@ -1,0 +1,16 @@
+<section class="reward-checkout" aria-labelledby="reward-checkout-title">
+  <h2 id="reward-checkout-title">{{ _('Make your points count') }}</h2>
+  <p>{{ _('Available points') }}: <strong>{{ checkout_rewards.available }}</strong> · {{ _('Maximum redeemable') }}: <strong>{{ checkout_rewards.maximum }}</strong></p>
+  {% if reward_eligible %}
+    <label for="reward-points-input">{{ _('Points to apply') }}</label>
+    <input id="reward-points-input" type="number" min="0" max="{{ checkout_rewards.maximum }}" step="1" value="0" inputmode="numeric" aria-describedby="reward-checkout-help reward-feedback">
+    <input name="reward_points" id="applied-reward-points" type="hidden" value="0">
+    <div class="reward-actions"><button type="button" class="secondary" id="reward-apply">{{ _('Apply points') }}</button><button type="button" class="secondary" id="reward-remove" disabled>{{ _('Remove points') }}</button></div>
+    <p id="reward-feedback" role="status" aria-live="polite"></p>
+    <p id="reward-checkout-help" class="hint">{{ _('Rewards belong to your signed-in account. Select yourself as the demo buyer to apply them.') }}</p>
+    <noscript><p class="hint">{{ _('Enable JavaScript to preview and apply points.') }}</p></noscript>
+  {% elif not current_user %}<p class="hint"><a href="{{ url_for('auth.login', next=request.path) }}">{{ _('Log in to view your rewards') }}</a></p>
+  {% else %}<p class="hint">{{ _('Rewards require verified payment completion. Simulated purchases do not earn or spend points in production.') }}</p>{% endif %}
+  {% if rewards_demo %}<p class="hint">{{ _('Simulated rewards in an isolated local database. No real money is transferred.') }}</p>{% endif %}
+  <p class="hint">{{ _('Cashback is based on the final amount paid with money. Your balance is checked again when checkout completes.') }}</p>
+</section>

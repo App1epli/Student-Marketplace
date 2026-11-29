@@ -14,7 +14,8 @@ from uuid import uuid4
 from flask import Flask, Response, g, redirect, render_template, request, send_from_directory, url_for
 from flask_wtf.csrf import CSRFProtect
 
-from backend import admin, auth, bookings, cart, i18n, messaging, messenger, moderation, rbac
+from backend import admin, auth, bookings, cart, i18n, loyalty, messaging, messenger, moderation, rbac
+from backend.loyalty_rules import LoyaltyError, quote as reward_quote
 from backend.database import connect, initialize_database, migrate_database, psycopg2
 from backend.payments import COMMISSION_RATE, CheckoutError, complete_purchase, demo_buyer_id
 from backend.cards import add_card, get_card
@@ -37,6 +38,7 @@ app.register_blueprint(messenger.bp)
 app.register_blueprint(moderation.bp)
 app.register_blueprint(admin.bp)
 app.register_blueprint(i18n.bp)
+app.register_blueprint(loyalty.bp)
 
 
 @app.context_processor
@@ -235,7 +237,7 @@ def sales():
     with connect() as conn:
         total_count = conn.execute("SELECT COUNT(*) FROM purchases").fetchone()[0]
         rows = conn.execute("""SELECT pu.purchase_id, pu.purchase_date, pu.agreed_price,
-            pu.payment_method, pu.payment_status, pu.payment_reference, pu.buyer_id, pu.product_id,
+            pu.payment_method, pu.payment_status, pu.payment_reference, pu.buyer_id, pu.product_id, pu.loyalty_state,
             (SELECT stars FROM seller_reviews WHERE purchase_id=pu.purchase_id) AS review_stars,
             buyer.full_name AS buyer, p.product_name, seller.full_name AS seller
             FROM purchases pu JOIN students buyer ON buyer.student_id = pu.buyer_id
@@ -263,14 +265,21 @@ def checkout_page(product_id, *, error="", status=200, form=None):
             return not_found(None)
         booking = conn.execute('SELECT student_id, expires_at FROM product_bookings WHERE product_id=? AND expires_at>CURRENT_TIMESTAMP', (product_id,)).fetchone()
         people = conn.execute("SELECT student_id, full_name FROM students WHERE student_id<>? ORDER BY full_name", (product["seller_id"],)).fetchall()
-    user = auth.current_student()
+        user = auth.current_student()
+        rewards_demo = loyalty.demo_enabled(conn)
+        reward_eligible = bool(rewards_demo and user and user['student_id'] != product['seller_id'] and product['status'] == 'Available')
+        if user:
+            g.rewards_summary = loyalty.summary(conn, user['student_id'])
+        reward_balance = g.rewards_summary['balance'] if user else 0
+        amounts = reward_quote(product['price'], reward_balance, eligible=reward_eligible)
     booking_allowed = not booking or (user and user['student_id'] == booking['student_id'])
     if booking and booking_allowed:
         people = [person for person in people if person['student_id'] == booking['student_id']]
     return render_template("checkout.html", title="Checkout", product=product, people=people,
                            reference=form.get("payment_reference") or str(uuid4()),
                            booking_allowed=booking_allowed, booking=booking,
-                           buyer_id=form.get("buyer_id", str(user['student_id']) if user and booking else ""), method=form.get("payment_method", "Demo Card"),
+                           checkout_rewards=amounts, reward_eligible=reward_eligible, rewards_demo=rewards_demo,
+                           buyer_id=form.get("buyer_id", str(user['student_id']) if user and (booking or rewards_demo) else ""), method=form.get("payment_method", "Demo Card"),
                            outcome=form.get("demo_result", "approved"), error=error), status
 
 
@@ -291,8 +300,9 @@ def checkout_submit(product_id):
                 authenticated_buyer_id=auth.current_student()['student_id'] if auth.current_student() else None,
                 method=request.form.get("payment_method", ""),
                 card_id=request.form.get("card_id"), wallet_hash=wallet_hash(),
+                reward_points=request.form.get("reward_points", "0"),
                 reference=request.form.get("payment_reference", ""), outcome=request.form.get("demo_result", "approved"))
-    except CheckoutError as exc:
+    except (CheckoutError, LoyaltyError) as exc:
         return checkout_page(product_id, error=str(exc), status=exc.status, form=request.form)
     except psycopg2.IntegrityError:
         return checkout_page(product_id, error="The purchase could not be completed. Please refresh and try again.", status=409, form=request.form)
@@ -346,7 +356,17 @@ def receipt(reference):
             WHERE pu.payment_reference=?""", (str(reference),)).fetchone()
     if not purchase:
         return not_found(None)
-    return render_template("receipt.html", title="Demo receipt", purchase=purchase)
+    # Preserve legacy demo receipts, but never expose account-linked rewards to
+    # guests or another student, even if they possess the receipt UUID.
+    user = auth.current_student()
+    if purchase['loyalty_mode'] != 'none' and (not user or user['student_id'] != purchase['buyer_id']):
+        return not_found(None)
+    reward_entries = []
+    if purchase['loyalty_mode'] != 'none':
+        with connect() as conn:
+            reward_entries = conn.execute("SELECT transaction_type, points FROM loyalty_transactions WHERE purchase_id=? ORDER BY transaction_id",
+                                          (purchase['purchase_id'],)).fetchall()
+    return render_template("receipt.html", title="Demo receipt", purchase=purchase, reward_entries=reward_entries)
 
 
 @app.get("/sell")
