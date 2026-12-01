@@ -202,3 +202,8 @@ applied before deploying this version** because authenticated account queries us
 its schema; coordinate any shared database upgrade separately before merging to
 an automatically deployed branch. The local demo launcher never uses the shared
 Neon database.
+
+## Deployment and release checks
+
+See [the deployment guide](docs/deployment.md) for the architecture, GitHub Actions,
+Preview database setup, migration 012 rehearsal, smoke checks and recovery.
