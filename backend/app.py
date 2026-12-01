@@ -171,15 +171,25 @@ def catalog():
             EXISTS (SELECT 1 FROM liked_products WHERE product_id=p.product_id AND student_id=?) AS liked,
             (SELECT student_id FROM product_bookings WHERE product_id=p.product_id AND expires_at>CURRENT_TIMESTAMP) AS booked_by,
             (SELECT expires_at FROM product_bookings WHERE product_id=p.product_id AND expires_at>CURRENT_TIMESTAMP) AS booking_expires,
+
             (SELECT ROUND(AVG(stars),1) FROM product_ratings WHERE product_id=p.product_id) AS product_rating,
             (SELECT COUNT(*) FROM product_ratings WHERE product_id=p.product_id) AS product_rating_count,
             (SELECT stars FROM product_ratings WHERE product_id=p.product_id AND student_id=?) AS my_stars,
-            (SELECT ROUND(AVG(rv.stars),1) FROM seller_reviews rv JOIN purchases pu ON pu.purchase_id=rv.purchase_id
-                JOIN products pr ON pr.product_id=pu.product_id WHERE pr.seller_id=s.student_id AND {profiles.completed_sql(product='pr')}) AS rating,
-            (SELECT COUNT(*) FROM seller_reviews rv JOIN purchases pu ON pu.purchase_id=rv.purchase_id
-                JOIN products pr ON pr.product_id=pu.product_id WHERE pr.seller_id=s.student_id AND {profiles.completed_sql(product='pr')}) AS review_count
-            FROM products p JOIN categories c ON c.category_id=p.category_id
-            JOIN students s ON s.student_id=p.seller_id""" + where +
+            sr.rating AS rating,
+            COALESCE(sr.review_count, 0) AS review_count
+            FROM products p
+            JOIN categories c ON c.category_id=p.category_id
+            JOIN students s ON s.student_id=p.seller_id
+            LEFT JOIN (
+                SELECT pr.seller_id,
+                       ROUND(AVG(rv.stars), 1) AS rating,
+                       COUNT(*) AS review_count
+                FROM seller_reviews rv
+                JOIN purchases pu ON pu.purchase_id=rv.purchase_id
+                JOIN products pr ON pr.product_id=pu.product_id
+                WHERE {profiles.completed_sql(product='pr')}
+                GROUP BY pr.seller_id
+            ) sr ON sr.seller_id=s.student_id""" + where +
             " ORDER BY CASE p.status WHEN 'Available' THEN 0 ELSE 1 END, p.price, p.product_id", [user["student_id"] if user else None]*2 + args).fetchall()
         counts = {row["status"]: row["n"] for row in conn.execute("SELECT status, COUNT(*) AS n FROM products GROUP BY status")}
 
