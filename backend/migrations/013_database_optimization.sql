@@ -20,10 +20,6 @@ CREATE INDEX IF NOT EXISTS idx_products_seller_listed_desc
 CREATE INDEX IF NOT EXISTS idx_purchases_date_id_desc
     ON purchases(purchase_date DESC, purchase_id DESC);
 
--- 5. Loyalty dashboard completed demo orders: WHERE buyer_id = ? AND loyalty_mode = 'demo' AND loyalty_state = 'completed' ORDER BY purchase_id DESC
-CREATE INDEX IF NOT EXISTS idx_purchases_demo_completed_buyer
-    ON purchases(buyer_id, purchase_id DESC)
-    WHERE loyalty_mode = 'demo' AND loyalty_state = 'completed';
 
 -- 6. Catalog hot offers: WHERE starts_at <= CURRENT_TIMESTAMP AND expires_at > CURRENT_TIMESTAMP
 CREATE INDEX IF NOT EXISTS idx_listing_promotions_window

@@ -10,7 +10,7 @@ in the Student Marketplace project.
 ## Changes
 
 - Checked the database structure and indexes.
-- Added 11 candidate database indexes.
+- Added 10 candidate database indexes.
 - Improved the catalog SQL query using GROUP BY
   and LEFT JOIN.
 - Created migration and rollback scripts.
@@ -55,3 +55,5 @@ The production database was not changed.
 
 The new SQL query reduces repeated calculations
 and improves database performance.
+
+The performance tests were performed before removing one loyalty index for migration compatibility.
