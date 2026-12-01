@@ -20,7 +20,7 @@ flowchart TD
 | Environment | Application | Database |
 | --- | --- | --- |
 | Local | Python 3.13 and Flask | Local PostgreSQL, optionally via Docker Compose |
-| GitHub Actions | Flask tests, static build and local HTTP smoke test | Disposable PostgreSQL 16 service with database `loyalty_ci` |
+| GitHub Actions | Flask tests, static build and local HTTP smoke test | PostgreSQL 16 on the disposable Ubuntu runner, with database `loyalty_ci` listening via loopback |
 | Vercel Preview | Candidate release from a feature branch | Separate Neon database with synthetic test records |
 | Vercel Production | User-facing release | Production Neon database |
 
