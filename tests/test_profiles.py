@@ -15,6 +15,7 @@ from uuid import uuid4
 from flask import template_rendered
 from PIL import Image
 from psycopg2 import sql
+from psycopg2.extensions import make_dsn, parse_dsn
 from werkzeug.security import generate_password_hash, check_password_hash
 
 from backend import app as web, database, i18n, loyalty, profiles
@@ -41,7 +42,7 @@ class ProfilePolicyTests(unittest.TestCase):
                          'Only completed purchases from another seller can be reviewed.','Seller profile',
                          'Active listings','Sold products','Completed purchases','Average seller rating',
                          'Available reward points','Recorded seller proceeds','Completed sales after commission'))
-        for call in ast.walk(ast.parse((database.BASE_DIR/'backend/profiles.py').read_text())):
+        for call in ast.walk(ast.parse((database.BASE_DIR/'backend/profiles.py').read_text(encoding='utf-8'))):
             if isinstance(call,ast.Call) and isinstance(call.func,ast.Name) and call.func.id=='ProfileError' and isinstance(call.args[0],ast.Constant):
                 messages.add(call.args[0].value)
         for code in ('ru','kk'):
@@ -467,3 +468,62 @@ class ProfilePostgreSQLTests(unittest.TestCase):
             with database.connect() as conn:
                 conn.executescript((database.BASE_DIR/'backend/rollbacks/012_user_profiles.sql').read_text())
         self.assertEqual(self.client.get('/profile').status_code,200)
+
+
+@unittest.skipUnless(os.environ.get('TEST_DATABASE_URL'), 'TEST_DATABASE_URL is not set')
+class ProfileReleaseTests(unittest.TestCase):
+    def test_profile_release_requires_migration_012(self):
+        url = os.environ['TEST_DATABASE_URL']
+        target = parse_dsn(url)
+        if (target.get('host') not in ('127.0.0.1', 'localhost', '::1')
+                or target.get('hostaddr', '127.0.0.1') not in ('127.0.0.1', '::1')
+                or not target.get('dbname', '').startswith('loyalty_')):
+            self.fail('The release rehearsal requires a local loyalty_* test database')
+
+        schema = 'test_profile_release_' + uuid4().hex
+        with database.connect(url) as conn:
+            conn.raw.cursor().execute(sql.SQL('CREATE SCHEMA {}').format(sql.Identifier(schema)))
+        self.addCleanup(self.drop_schema, url, schema)
+
+        scoped_url = make_dsn(url, options=f'-c search_path={schema}')
+        migrations = database.BASE_DIR / 'backend' / 'migrations'
+        email = 'profile-release@example.edu'
+        password = 'ReleaseTestPass2026!'
+        with patch.dict(os.environ, DATABASE_URL=scoped_url, DATABASE_URL_UNPOOLED=scoped_url,
+                        LOYALTY_DEMO_MODE='0'):
+            with database.connect() as conn:
+                conn.executescript(database.POSTGRES_SCHEMA)
+                conn.execute('''CREATE TABLE schema_migrations (
+                    version TEXT PRIMARY KEY, applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)''')
+                for migration in sorted(migrations.glob('*.sql')):
+                    if migration.name >= '012_user_profiles.sql':
+                        break
+                    conn.executescript(migration.read_text(encoding='utf-8'))
+                    conn.execute('INSERT INTO schema_migrations (version) VALUES (?)', (migration.name,))
+                student_id = conn.execute('''INSERT INTO students
+                    (student_number, full_name, email, study_program, study_year)
+                    VALUES ('release-demo', 'Release Demo Student', ?, 'Information Systems', 2)
+                    RETURNING student_id''', (email,)).fetchone()[0]
+                conn.execute('INSERT INTO student_credentials (student_id, email, password_hash) VALUES (?,?,?)',
+                             (student_id, email, generate_password_hash(password)))
+
+            client = web.app.test_client()
+            credentials = {'email': email, 'password': password}
+            health = client.get('/api/health')
+            self.assertEqual(health.status_code, 503)
+            self.assertEqual(health.json['schema'], 'migration_required')
+            self.assertEqual(post_form(client, '/login?next=/profile', credentials).status_code, 503)
+
+            database.migrate_database()
+
+            health = client.get('/api/health')
+            self.assertEqual(health.status_code, 200)
+            self.assertEqual(health.json['database'], 'ok')
+            profile = post_form(client, '/login?next=/profile', credentials, follow_redirects=True)
+            self.assertEqual(profile.status_code, 200)
+            self.assertEqual(profile.request.path, '/profile')
+            self.assertIn('Release Demo Student', profile.text)
+
+    def drop_schema(self, url, schema):
+        with database.connect(url) as conn:
+            conn.raw.cursor().execute(sql.SQL('DROP SCHEMA {} CASCADE').format(sql.Identifier(schema)))
