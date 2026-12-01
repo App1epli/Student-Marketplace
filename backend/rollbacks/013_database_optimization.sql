@@ -6,7 +6,6 @@ DROP INDEX IF EXISTS idx_products_available_price_id;
 DROP INDEX IF EXISTS idx_products_status_category_price_id;
 DROP INDEX IF EXISTS idx_products_seller_listed_desc;
 DROP INDEX IF EXISTS idx_purchases_date_id_desc;
-DROP INDEX IF EXISTS idx_purchases_demo_completed_buyer;
 DROP INDEX IF EXISTS idx_listing_promotions_window;
 DROP INDEX IF EXISTS idx_conversations_buyer_id_desc;
 DROP INDEX IF EXISTS idx_conversations_seller_id_desc;

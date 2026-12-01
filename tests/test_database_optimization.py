@@ -30,7 +30,6 @@ EXPECTED_INDEXES = (
     "idx_products_status_category_price_id",
     "idx_products_seller_listed_desc",
     "idx_purchases_date_id_desc",
-    "idx_purchases_demo_completed_buyer",
     "idx_listing_promotions_window",
     "idx_conversations_buyer_id_desc",
     "idx_conversations_seller_id_desc",
@@ -253,10 +252,6 @@ class DatabaseOptimizationPostgreSQLTests(unittest.TestCase):
                 (
                     "idx_listing_promotions_window",
                     "EXPLAIN (FORMAT JSON) SELECT product_id FROM listing_promotions WHERE starts_at <= CURRENT_TIMESTAMP AND expires_at > CURRENT_TIMESTAMP",
-                ),
-                (
-                    "idx_purchases_demo_completed_buyer",
-                    "EXPLAIN (FORMAT JSON) SELECT purchase_id FROM purchases WHERE buyer_id=4 AND loyalty_mode='demo' AND loyalty_state='completed' ORDER BY purchase_id DESC LIMIT 20",
                 ),
             )
             for expected_index, query in checks:
