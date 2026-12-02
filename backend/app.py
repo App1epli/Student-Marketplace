@@ -15,6 +15,8 @@ from uuid import uuid4
 
 from flask import Flask, Response, g, redirect, render_template, request, send_from_directory, session, url_for
 from flask_wtf.csrf import CSRFProtect
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
 
 from backend import admin, auth, bookings, cart, catalog_filters, coupons, i18n, loyalty, messaging, messenger, moderation, notifications, offers, orders, profiles, rbac, requests_board
 from backend.loyalty_rules import LoyaltyError, quote as reward_quote
@@ -35,7 +37,21 @@ if not app.secret_key:
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
                   SESSION_COOKIE_SECURE=bool(os.environ.get("VERCEL")))
 csrf = CSRFProtect(app)
+limiter = Limiter(
+    key_func=get_remote_address,
+    app=app,
+    default_limits=[],
+    storage_uri="memory://",
+    strategy="moving-window",
+    headers_enabled=True
+)
 app.register_blueprint(auth.bp)
+app.view_functions["auth.login"] = limiter.limit(
+    "5 per minute",
+    methods=["POST"],
+    deduct_when=lambda response: response.status_code == 401,
+    error_message="Too many failed login attempts. Please try again in 60 seconds."
+)(app.view_functions["auth.login"])
 app.register_blueprint(messaging.bp)
 app.register_blueprint(messenger.bp)
 app.register_blueprint(moderation.bp)
@@ -1142,6 +1158,15 @@ def cart_remove(product_id):
 @app.errorhandler(413)
 def too_large(error):
     return render_template("error.html", title="Upload too large", message="Upload up to 3 photos, no larger than 1 MB each."), 413
+
+@app.errorhandler(429)
+def rate_limit_exceeded(error):
+    return render_template(
+        "login.html",
+        title="Log in",
+        error="Too many failed login attempts. Please try again in 60 seconds.",
+        notice=""
+    ), 429
 
 
 @app.get("/listings/<int:product_id>/promote")

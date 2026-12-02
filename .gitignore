@@ -11,3 +11,4 @@ __pycache__/
 *.log
 .env.backup.local
 .env.backup.local
+.vscode/
