@@ -1,0 +1,54 @@
+@startuml use-cases-marketplace
+skinparam shadowing false
+skinparam linetype ortho
+skinparam ArrowColor #526A83
+skinparam ActorBorderColor #2F5277
+skinparam UsecaseBorderColor #31577E
+skinparam UsecaseBackgroundColor #EFF4FA
+skinparam RectangleBorderColor #94A9C0
+
+' Marketplace and moderation routes: backend/app.py, backend/messenger.py and backend/admin.py.
+actor "Buyer (student)" as Buyer
+actor "Seller (student)" as Seller
+actor Administrator as Admin
+
+rectangle "Student Marketplace system" {
+    usecase "Browse / search / filter" as Browse
+    usecase "Book / buy item" as Book
+    usecase "Like / add to cart" as Like
+    usecase "Rate / view purchases" as Rate
+
+    usecase "Publish / edit / withdraw" as Publish
+    usecase "Message student" as Message
+    usecase "Report conversation" as Report
+
+    usecase "Review reports" as Review
+    usecase "Update report status" as Update
+
+    Browse -[hidden]-> Book
+    Book -[hidden]-> Like
+    Like -[hidden]-> Rate
+    Publish -[hidden]-> Message
+    Message -[hidden]-> Report
+    Review -[hidden]-> Update
+    Browse -[hidden]> Publish
+    Publish -[hidden]> Review
+}
+
+Buyer -[hidden]> Seller
+Seller -[hidden]> Admin
+
+Buyer -- Browse
+Buyer -- Book
+Buyer -- Like
+Buyer -- Rate
+Buyer -- Message
+Buyer -- Report
+Seller -- Publish
+Seller -- Message
+Seller -- Report
+Admin -- Review
+Admin -- Update
+
+caption Buyers and sellers can both message and report conversations.
+@enduml

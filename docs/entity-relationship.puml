@@ -1,0 +1,68 @@
+@startuml entity-relationship
+left to right direction
+hide circle
+skinparam shadowing false
+skinparam ArrowColor #526A83
+skinparam ClassBorderColor #385B80
+skinparam ClassBackgroundColor #F0F4FA
+
+title Core relational schema (selected entities)
+
+' Schema sources: backend/database.py and migrations 004 and 010.
+entity categories {
+    category_id : int <<PK>>
+}
+
+entity students {
+    student_id : int <<PK>>
+}
+
+entity products {
+    product_id : int <<PK>>
+    seller_id : int <<FK>>
+    category_id : int <<FK>>
+}
+
+entity product_bookings {
+    product_id : int <<PK, FK>>
+    student_id : int <<FK>>
+    expires_at : timestamptz
+}
+
+entity purchases {
+    purchase_id : int <<PK>>
+    buyer_id : int <<FK>>
+    product_id : int <<FK, UK>>
+}
+
+entity conversations {
+    conversation_id : int <<PK>>
+    product_id : int <<FK>>
+    buyer_id : int <<FK>>
+    seller_id : int <<FK>>
+}
+
+entity liked_products {
+    student_id : int <<PK, FK>>
+    product_id : int <<PK, FK>>
+}
+
+entity messages {
+    message_id : int <<PK>>
+    conversation_id : int <<FK>>
+    sender_id : int <<FK>>
+}
+
+categories "1" --> "0..*" products
+students "1" --> "0..*" products
+students "1" --> "0..*" product_bookings
+products "1" --> "0..1" product_bookings
+students "1" --> "0..*" purchases
+products "1" --> "0..1" purchases
+students "1" --> "0..*" conversations : buyer / seller
+products "1" --> "0..*" conversations
+students "1" --> "0..*" liked_products
+products "1" --> "0..*" liked_products
+students "1" --> "0..*" messages
+conversations "1" --> "0..*" messages
+@enduml
