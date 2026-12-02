@@ -14,6 +14,7 @@
     <form class="card-like-form" method="post" action="{{ url_for('like_product', product_id=r.product_id) }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="liked" value="{{ '0' if r.liked else '1' }}"><input type="hidden" name="return_view" value="catalog">
       <input type="hidden" name="return_q" value="{{ search }}"><input type="hidden" name="return_category" value="{{ category }}"><input type="hidden" name="return_status" value="{{ status }}"><input type="hidden" name="return_scope" value="{{ request.args.get('scope', '') }}">
+      {% for key in ['min_price','max_price','condition','sort'] %}<input type="hidden" name="return_{{ key }}" value="{{ request.args.get(key,'price_asc' if key=='sort' else '') }}">{% endfor %}
       <button class="card-like{{ ' is-liked' if r.liked else '' }}" type="submit" aria-label="{{ _('Remove from Liked' if r.liked else 'Save to Liked') }}" aria-pressed="{{ 'true' if r.liked else 'false' }}">{{ icon('heart') }}</button>
     </form>
     {% else %}<a class="card-like" href="{{ url_for('auth.login', next='/items/' ~ r.product_id) }}" aria-label="{{ _('Save to Liked') }}">{{ icon('heart') }}</a>{% endif %}
