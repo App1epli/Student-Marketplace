@@ -876,6 +876,22 @@ def orders_view():
     )
 
 
+@app.get("/orders/<int:order_id>")
+def order_detail(order_id):
+    if not 0 < order_id <= 2147483647:
+        return not_found(None)
+    user = auth.current_student()
+    if not user and order_id not in session.get("guest_orders", []):
+        return not_found(None)
+    with connect() as conn:
+        matching = orders.get_buyer_orders(
+            conn, user["student_id"] if user else None, order_ids=[order_id],
+        )
+    if not matching:
+        return not_found(None)
+    return render_template("order_detail.html", title="Order details", order=matching[0])
+
+
 @app.post("/orders/<int:order_id>/cancel")
 def order_cancel(order_id):
     user = auth.current_student()

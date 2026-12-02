@@ -1,0 +1,37 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="receipt-wrap">
+  <div class="demo-banner">
+    <span class="demo-label">{{ _('DEMO RECEIPT') }}</span>
+    <span>{{ _('For your class project. No real money was transferred.') }}</span>
+  </div>
+  <section class="panel receipt-panel" aria-labelledby="order-receipt-heading">
+    <div class="eyebrow">Student Marketplace</div>
+    <h1 id="order-receipt-heading">{{ _('Order #') }}{{ order.order_id }}</h1>
+    <span class="badge">{{ _(order.status) }}</span>
+    <dl class="summary-details receipt-details">
+      <div><dt>{{ _('Date') }}</dt><dd><time datetime="{{ order.created_at.isoformat() }}">{{ order.created_at.strftime('%d.%m.%Y, %H:%M') }}</time></dd></div>
+      <div><dt>{{ _('Pickup') }}</dt><dd>{{ _(order.pickup_location) }}</dd></div>
+    </dl>
+    <h2>{{ _('Order summary') }}</h2>
+    <dl class="summary-details receipt-details">
+      {% for item in order['items'] %}
+      <div>
+        <dt><strong>{{ item.product_name }}</strong><br>{{ item.seller_name }} · {{ _(item.item_status) }}</dt>
+        <dd>{{ item.unit_price|money }}</dd>
+      </div>
+      {% endfor %}
+      <div><dt>{{ _('Subtotal') }}</dt><dd>{{ order.subtotal|money }}</dd></div>
+      {% if order.discount_amount > 0 %}
+      <div><dt>{{ _('Discount') }}{% if order.coupon_code %} · {{ order.coupon_code }}{% endif %}</dt><dd>−{{ order.discount_amount|money }}</dd></div>
+      {% endif %}
+      <div><dt><strong>{{ _('Total') }}</strong></dt><dd><strong>{{ order.total_amount|money }}</strong></dd></div>
+    </dl>
+    <div class="receipt-actions">
+      <a class="button secondary" href="{{ url_for('orders_view') }}">{{ _('Back to orders') }}</a>
+      <button class="button" type="button" id="print-receipt" hidden>{{ _('Print / Save as PDF') }}</button>
+    </div>
+  </section>
+</div>
+<script src="{{ url_for('static_asset', filename='receipt.js') }}" defer></script>
+{% endblock %}

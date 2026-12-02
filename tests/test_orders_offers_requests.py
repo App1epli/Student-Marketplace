@@ -245,6 +245,23 @@ class FeaturePostgreSQLTests(unittest.TestCase):
             ).fetchone()[0], 1)
         self.sign_in(2)
         self.assertIn(f"/orders#order-{order_id}".encode(), self.client.get("/notifications").data)
+        receipt_path = f"/orders/{order_id}"
+        self.assertIn(f'href="{receipt_path}"'.encode(), self.client.get("/orders").data)
+        receipt = self.client.get(receipt_path)
+        self.assertEqual(receipt.status_code, 200)
+        for text in ("Discrete Math Book", "USB-C Cable", "STUDENT10", "3 600.00", "Main Campus Atrium", "Print / Save as PDF"):
+            self.assertIn(text.encode(), receipt.data)
+        self.assertNotIn(str(order["payment_reference"]).encode(), receipt.data)
+        self.assertIn("no-store", receipt.headers["Cache-Control"])
+
+        self.sign_in(1)
+        self.assertEqual(self.client.get(receipt_path).status_code, 404)
+        guest = web.app.test_client()
+        self.assertEqual(guest.get(receipt_path).status_code, 404)
+        with guest.session_transaction() as guest_session:
+            guest_session["guest_orders"] = [order_id]
+        self.assertEqual(guest.get(receipt_path).status_code, 200)
+        self.assertEqual(guest.get("/orders/2147483648").status_code, 404)
 
     def test_requests_board_and_foreign_key_cascade(self):
         p_offer = self.create_listing(seller_index=1, name="Casio FX-991", price="4500.00")

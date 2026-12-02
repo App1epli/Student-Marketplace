@@ -195,36 +195,31 @@ def checkout_cart(
 
 def get_buyer_orders(conn, buyer_id: int | None = None, *, order_ids: list[int] | None = None) -> list[dict]:
     """Fetch orders placed by a student or guest session along with their line items."""
-    if buyer_id:
-        orders = conn.execute(
-            """
-            SELECT o.order_id, o.pickup_location, o.subtotal, o.discount_amount,
-                   o.total_amount, o.status, o.payment_reference, o.created_at,
-                   c.code AS coupon_code
-            FROM orders o
-            LEFT JOIN coupons c ON c.coupon_id = o.coupon_id
-            WHERE o.buyer_id = ?
-            ORDER BY o.created_at DESC, o.order_id DESC
-            """,
-            (buyer_id,),
-        ).fetchall()
-    elif order_ids:
-        clean_ids = [int(oid) for oid in order_ids]
-        placeholders = ", ".join(["?"] * len(clean_ids))
-        orders = conn.execute(
-            f"""
-            SELECT o.order_id, o.pickup_location, o.subtotal, o.discount_amount,
-                   o.total_amount, o.status, o.payment_reference, o.created_at,
-                   c.code AS coupon_code
-            FROM orders o
-            LEFT JOIN coupons c ON c.coupon_id = o.coupon_id
-            WHERE o.order_id IN ({placeholders})
-            ORDER BY o.created_at DESC, o.order_id DESC
-            """,
-            tuple(clean_ids),
-        ).fetchall()
-    else:
+    if order_ids == [] or (not buyer_id and not order_ids):
         return []
+
+    filters = []
+    params = []
+    if buyer_id:
+        filters.append("o.buyer_id = ?")
+        params.append(buyer_id)
+    if order_ids:
+        placeholders = ", ".join(["?"] * len(order_ids))
+        filters.append(f"o.order_id IN ({placeholders})")
+        params.extend(int(order_id) for order_id in order_ids)
+
+    orders = conn.execute(
+        f"""
+        SELECT o.order_id, o.pickup_location, o.subtotal, o.discount_amount,
+               o.total_amount, o.status, o.payment_reference, o.created_at,
+               c.code AS coupon_code
+        FROM orders o
+        LEFT JOIN coupons c ON c.coupon_id = o.coupon_id
+        WHERE {" AND ".join(filters)}
+        ORDER BY o.created_at DESC, o.order_id DESC
+        """,
+        tuple(params),
+    ).fetchall()
 
     if not orders:
         return []

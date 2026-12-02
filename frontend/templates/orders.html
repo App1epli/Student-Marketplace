@@ -22,6 +22,7 @@
         <div style="display: flex; align-items: center; gap: 8px;">
           <span class="badge">{{ _(order.status) }}</span>
           <strong>{{ order.total_amount|money }}</strong>
+          <a class="secondary small" href="{{ url_for('order_detail', order_id=order.order_id) }}">{{ _('Order details') }}</a>
           {% if order.status == 'Pending' %}
           <form method="post" action="{{ url_for('order_cancel', order_id=order.order_id) }}" style="display: inline;">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
