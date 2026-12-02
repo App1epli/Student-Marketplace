@@ -32,7 +32,7 @@
       <form method="post" action="{{ url_for('make_product_offer', product_id=product.product_id) }}" style="margin-top: 12px; display: grid; gap: 10px;">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label>{{ _('Your offer (KZT)') }}
-          <input type="number" name="offered_price" min="1" step="50" max="{{ product.price }}" value="{{ (product.price * 0.9)|int }}" required>
+          <input type="number" name="offered_price" min="1" step="50" max="{{ product.price|int }}" value="{{ ((product.price|float) * 0.9)|int }}" required>
         </label>
         <label>{{ _('Message to seller (optional)') }}
           <input type="text" name="message" maxlength="300" placeholder="{{ _('Can we meet at the campus atrium?') }}">
