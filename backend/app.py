@@ -289,8 +289,8 @@ def catalog():
                     (lp.product_id IS NOT NULL) AS liked,
                     pb.student_id AS booked_by,
                     pb.expires_at AS booking_expires,
-                    pr.product_rating,
-                    COALESCE(pr.product_rating_count, 0) AS product_rating_count,
+                    prat.product_rating,
+                    COALESCE(prat.product_rating_count, 0) AS product_rating_count,
                     myr.stars AS my_stars,
                     sr.rating AS rating,
                     COALESCE(sr.review_count, 0) AS review_count
@@ -309,17 +309,17 @@ def catalog():
                     LEFT JOIN (
                         SELECT product_id, ROUND(AVG(stars),1) AS product_rating, COUNT(*) AS product_rating_count
                         FROM product_ratings GROUP BY product_id
-                    ) pr ON pr.product_id=p.product_id
+                    ) prat ON prat.product_id=p.product_id
                     LEFT JOIN product_ratings myr ON myr.product_id=p.product_id AND myr.student_id=?
                     LEFT JOIN (
-                        SELECT pr2.seller_id,
+                        SELECT pr.seller_id,
                                ROUND(AVG(rv.stars), 1) AS rating,
                                COUNT(*) AS review_count
                         FROM seller_reviews rv
                         JOIN purchases pu ON pu.purchase_id=rv.purchase_id
-                        JOIN products pr2 ON pr2.product_id=pu.product_id
-                        WHERE {profiles.completed_sql(product='pr2')}
-                        GROUP BY pr2.seller_id
+                        JOIN products pr ON pr.product_id=pu.product_id
+                        WHERE {profiles.completed_sql(product='pr')}
+                        GROUP BY pr.seller_id
                     ) sr ON sr.seller_id=s.student_id""" + where + " " + order_clause, [uid, uid] + args).fetchall()]
                 if is_default_guest_view:
                     _cache_set("catalog_default", rows, ttl=20.0)
@@ -761,7 +761,7 @@ def cart_coupon():
     if action == "remove":
         session.pop("cart_coupon", None)
         return redirect(url_for("cart_view", notice="Promo code removed"), code=303)
-    code = coupons.normalize_code(request.form.get("coupon_code", ""))
+    code = coupons.normalize_code(request.form.get("coupon_code") or request.form.get("code", ""))
     user = auth.current_student()
     _, subtotal = cart.get_cart_details(user["student_id"] if user else None)
     try:
@@ -791,8 +791,8 @@ def cart_checkout():
 
     pickup_location = request.form.get("pickup_location", "").strip()
     card_id = request.form.get("card_id", "").strip()
-    outcome = request.form.get("outcome", "approved")
-    reference = request.form.get("reference", "").strip()
+    outcome = request.form.get("outcome") or request.form.get("demo_result", "approved")
+    reference = (request.form.get("reference") or request.form.get("payment_reference", "")).strip()
     coupon_code = coupons.normalize_code(request.form.get("coupon_code", "") or session.get("cart_coupon", ""))
 
     try:

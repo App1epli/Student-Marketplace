@@ -68,6 +68,9 @@ def make_offer(conn, *, product_id: int, buyer_id: int, raw_price: str, message:
 
 def respond_to_offer(conn, *, offer_id: int, seller_id: int, decision: str) -> None:
     """Seller accepts or declines an incoming offer."""
+    decision = {"accept": "accept", "accepted": "accept", "decline": "decline", "declined": "decline"}.get(
+        (decision or "").strip().lower(), ""
+    )
     if decision not in ("accept", "decline"):
         raise OfferError("Invalid offer decision.")
 

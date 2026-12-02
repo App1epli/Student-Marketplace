@@ -229,7 +229,7 @@ def get_buyer_orders(conn, buyer_id: int | None = None, *, order_ids: list[int] 
     ph = ", ".join(["?"] * len(fetched_ids))
     all_items = conn.execute(
         f"""
-        SELECT oi.order_id, oi.order_item_id, oi.product_id, oi.unit_price, oi.item_status,
+        SELECT oi.order_id, oi.order_item_id, oi.product_id, oi.seller_id, oi.unit_price, oi.item_status,
                p.product_name, s.full_name AS seller_name
         FROM order_items oi
         JOIN products p ON p.product_id = oi.product_id
@@ -257,7 +257,7 @@ def get_seller_order_items(conn, seller_id: int) -> list[dict]:
     rows = conn.execute(
         """
         SELECT oi.order_item_id, oi.order_id, oi.product_id, oi.unit_price, oi.item_status,
-               o.pickup_location, o.created_at, p.product_name, b.full_name AS buyer_name
+               o.buyer_id, o.pickup_location, o.created_at, p.product_name, b.full_name AS buyer_name
         FROM order_items oi
         JOIN orders o ON o.order_id = oi.order_id
         JOIN products p ON p.product_id = oi.product_id
@@ -304,3 +304,37 @@ def update_order_item_status(conn, *, order_item_id: int, seller_id: int, new_st
         order_status = "Pending"
 
     conn.execute("UPDATE orders SET status = ? WHERE order_id = ?", (order_status, item["order_id"]))
+
+
+def cancel_order(conn, *, order_id: int, buyer_id: int) -> None:
+    """Cancel a pending order, restoring its items back to Available."""
+    order = conn.execute(
+        "SELECT order_id, buyer_id, status FROM orders WHERE order_id = ? FOR UPDATE",
+        (order_id,),
+    ).fetchone()
+    if not order:
+        raise CheckoutError("Order not found.", 404)
+    if order["buyer_id"] != buyer_id:
+        raise CheckoutError("Only the buyer can cancel this order.", 403)
+    if order["status"] != "Pending":
+        raise CheckoutError("Only pending orders can be cancelled.", 409)
+
+    items = conn.execute(
+        "SELECT product_id FROM order_items WHERE order_id = ? AND item_status <> 'Cancelled'",
+        (order_id,),
+    ).fetchall()
+    product_ids = [int(r["product_id"]) for r in items]
+
+    conn.execute("UPDATE orders SET status = 'Cancelled' WHERE order_id = ?", (order_id,))
+    conn.execute("UPDATE order_items SET item_status = 'Cancelled' WHERE order_id = ?", (order_id,))
+
+    if product_ids:
+        placeholders = ", ".join(["?"] * len(product_ids))
+        conn.execute(
+            f"DELETE FROM purchases WHERE product_id IN ({placeholders}) AND buyer_id = ?",
+            (*product_ids, buyer_id),
+        )
+        conn.execute(
+            f"UPDATE products SET status = 'Available' WHERE product_id IN ({placeholders})",
+            tuple(product_ids),
+        )
