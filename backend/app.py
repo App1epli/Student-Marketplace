@@ -24,6 +24,7 @@ from backend.cards import add_card, get_card
 from backend.media import prepare_photos
 from backend.session_config import PersistentSessionInterface
 from backend.catalog_images import sample_image
+from backend.search import build_catalog_search
 
 ROOT = Path(__file__).resolve().parents[1]
 app = Flask(__name__, template_folder=str(ROOT / "frontend/templates"), static_folder=None)
@@ -224,7 +225,8 @@ def catalog():
     booked = request.args.get("scope") == "booked"
     if (mine or liked or booked) and not user:
         return redirect(url_for("auth.login", next=url_for('catalog', scope=request.args.get('scope'), status='All')))
-    search = request.args.get("q", "").strip()
+    raw_search = request.args.get("q", "")
+    search = raw_search.replace("\x00", "").strip()
     status = request.args.get("status", "All" if liked else "Available")
     if status not in STATUSES:
         status = "Available"
@@ -237,7 +239,6 @@ def catalog():
     except ValueError:
         category = ""
     filters = catalog_filters.parse(request.args)
-    order_clause = "ORDER BY CASE p.status WHEN 'Available' THEN 0 ELSE 1 END, " + filters.order_by
     clauses, args = filters.sql()
     if mine:
         clauses.append("p.seller_id = ?")
@@ -254,13 +255,18 @@ def catalog():
     if category:
         clauses.append("p.category_id = ?")
         args.append(int(category))
-    if search:
-        clauses.append("(p.product_name ILIKE ? ESCAPE '!' OR p.description ILIKE ? ESCAPE '!' OR c.category_name ILIKE ? ESCAPE '!' OR s.full_name ILIKE ? ESCAPE '!')")
-        args.extend([catalog_filters.literal_search(search)] * 4)
+    search_clauses, search_args, order_by_sql, order_args = build_catalog_search(
+        raw_search,
+        sort=filters.sort,
+        fallback_order_by=filters.order_by,
+    )
+    clauses.extend(search_clauses)
+    args.extend(search_args)
+    order_clause = "ORDER BY " + order_by_sql
     where = " WHERE " + " AND ".join(clauses) if clauses else ""
 
     is_default_guest_view = (
-        not user and not mine and not liked and not booked and not search
+        not user and not mine and not liked and not booked and not raw_search.strip()
         and status == "Available" and not category
         and not filters.query() and not filters.errors
     )
@@ -322,7 +328,7 @@ def catalog():
                         JOIN products pr ON pr.product_id=pu.product_id
                         WHERE {profiles.completed_sql(product='pr')}
                         GROUP BY pr.seller_id
-                    ) sr ON sr.seller_id=s.student_id""" + where + " " + order_clause, [uid, uid] + args).fetchall()]
+                    ) sr ON sr.seller_id=s.student_id""" + where + " " + order_clause, [uid, uid] + args + order_args).fetchall()]
                 if is_default_guest_view:
                     _cache_set("catalog_default", rows, ttl=20.0)
             else:

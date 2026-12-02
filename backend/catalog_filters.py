@@ -3,6 +3,8 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 import re
 
+from backend.search import MAX_QUERY_LENGTH
+
 SORT_OPTIONS = (('price_asc', 'Price: low to high'), ('price_desc', 'Price: high to low'),
                 ('newest', 'Newest first'))
 ORDER_BY = {'price_asc': 'p.price ASC, p.product_id ASC',
@@ -58,8 +60,8 @@ def parse(args):
         result.errors['condition'] = 'Choose a valid item condition.'
     if result.sort not in ORDER_BY:
         result.errors['sort'] = 'Choose a valid sorting option.'
-    if len(args.get('q','').strip()) > 200:
-        result.errors['q'] = 'Keep your search within 200 characters.'
+    if len(args.get('q', '').strip()) > MAX_QUERY_LENGTH:
+        result.errors['q'] = f'Keep your search within {MAX_QUERY_LENGTH} characters.'
     return result
 
 
