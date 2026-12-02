@@ -898,12 +898,12 @@ def make_product_offer(product_id):
 def offers_view():
     user = auth.current_student()
     with connect() as conn:
-        data = offers.get_student_offers(conn, user["student_id"])
+        incoming, outgoing = offers.get_student_offers(conn, user["student_id"])
     return render_template(
         "offers.html",
         title="Price Offers",
-        incoming=data["incoming"],
-        outgoing=data["outgoing"],
+        incoming=incoming,
+        outgoing=outgoing,
         notice=request.args.get("notice", ""),
         error=request.args.get("error", ""),
     )
@@ -1402,7 +1402,7 @@ def database_unavailable(error):
     if request.path.startswith("/api/"):
         return {"error": "The database is unavailable. Please try again later."}, 503
     return render_template("error.html", title="Database unavailable",
-                           message="The database is unavailable. Check DATABASE_URL and run the database initialization command."), 503
+                           message="The database is unavailable. Please try again later."), 503
 
 
 def main():
