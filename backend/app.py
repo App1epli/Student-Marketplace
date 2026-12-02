@@ -72,6 +72,8 @@ _CACHE_LOCK = threading.Lock()
 
 
 def _cache_get(key: str):
+    if app.testing or os.environ.get("TEST_DATABASE_URL"):
+        return None
     entry = _CACHE.get(key)
     if entry and (_time.monotonic() - entry[0]) < _CACHE_TTL:
         return entry[1]
@@ -79,6 +81,8 @@ def _cache_get(key: str):
 
 
 def _cache_set(key: str, value, ttl: float | None = None):
+    if app.testing or os.environ.get("TEST_DATABASE_URL"):
+        return value
     ts = _time.monotonic() if ttl is None else _time.monotonic() - (_CACHE_TTL - ttl)
     with _CACHE_LOCK:
         _CACHE[key] = (ts, value)

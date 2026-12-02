@@ -224,7 +224,7 @@ def connect(url: str | None = None) -> DatabaseConnection:
                 or settings.get("hostaddr", "127.0.0.1") not in ("127.0.0.1", "::1")):
             raise RuntimeError("Demo rewards require an isolated local loyalty database.")
     try:
-        if url is None and not demo and ThreadedConnectionPool is not None:
+        if url is None and not demo and not os.environ.get("TEST_DATABASE_URL") and ThreadedConnectionPool is not None:
             pool = _get_pool(target)
             raw = pool.getconn()
             if raw.closed:
