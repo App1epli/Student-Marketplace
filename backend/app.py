@@ -14,7 +14,7 @@ from uuid import uuid4
 from flask import Flask, Response, g, redirect, render_template, request, send_from_directory, url_for
 from flask_wtf.csrf import CSRFProtect
 
-from backend import admin, auth, bookings, cart, i18n, loyalty, messaging, messenger, moderation, profiles, rbac
+from backend import admin, auth, bookings, cart, catalog_filters, i18n, loyalty, messaging, messenger, moderation, profiles, rbac
 from backend.loyalty_rules import LoyaltyError, quote as reward_quote
 from backend.database import connect, initialize_database, migrate_database, psycopg2
 from backend.payments import COMMISSION_RATE, CheckoutError, complete_purchase, demo_buyer_id
@@ -142,7 +142,8 @@ def catalog():
         category = str(category_id)
     except ValueError:
         category = ""
-    clauses, args = [], []
+    filters = catalog_filters.parse(request.args)
+    clauses, args = filters.sql()
     if mine:
         clauses.append("p.seller_id = ?")
         args.append(user["student_id"])
@@ -159,8 +160,8 @@ def catalog():
         clauses.append("p.category_id = ?")
         args.append(int(category))
     if search:
-        clauses.append("(p.product_name LIKE ? OR p.description LIKE ? OR c.category_name LIKE ? OR s.full_name LIKE ?)")
-        args.extend([f"%{search}%"] * 4)
+        clauses.append("(p.product_name ILIKE ? ESCAPE '!' OR p.description ILIKE ? ESCAPE '!' OR c.category_name ILIKE ? ESCAPE '!' OR s.full_name ILIKE ? ESCAPE '!')")
+        args.extend([catalog_filters.literal_search(search)] * 4)
     where = " WHERE " + " AND ".join(clauses) if clauses else ""
     with connect() as conn:
         categories = conn.execute("SELECT category_id, category_name FROM categories WHERE is_active ORDER BY category_name").fetchall()
@@ -190,7 +191,7 @@ def catalog():
                 WHERE {profiles.completed_sql(product='pr')}
                 GROUP BY pr.seller_id
             ) sr ON sr.seller_id=s.student_id""" + where +
-            " ORDER BY CASE p.status WHEN 'Available' THEN 0 ELSE 1 END, p.price, p.product_id", [user["student_id"] if user else None]*2 + args).fetchall()
+            " ORDER BY CASE p.status WHEN 'Available' THEN 0 ELSE 1 END, " + filters.order_by, [user["student_id"] if user else None]*2 + args).fetchall()
         counts = {row["status"]: row["n"] for row in conn.execute("SELECT status, COUNT(*) AS n FROM products GROUP BY status")}
 
         hot_offers = conn.execute(
@@ -213,13 +214,34 @@ def catalog():
             """
         ).fetchall()
 
+    scope = request.args.get('scope') if mine or liked or booked else None
+    query = dict(q=search, status=status, scope=scope, category=category, **filters.query())
+    default_status = 'All' if liked else 'Available'
+    chips = []
+    def add_chip(key, label, value, default=''):
+        removed = dict(query); removed[key] = default
+        chips.append(dict(label=label,value=value,translate_value=key in ('category','condition','status','sort'),url=url_for('catalog',**removed)+'#catalog'))
+    if search: add_chip('q','Search',search)
+    if category:
+        selected_category = next((c['category_name'] for c in categories if str(c['category_id'])==category),category)
+        add_chip('category','Category',selected_category)
+    if filters.minimum is not None: add_chip('min_price','Minimum price',money(filters.minimum))
+    if filters.maximum is not None: add_chip('max_price','Maximum price',money(filters.maximum))
+    if filters.condition in CONDITIONS: add_chip('condition','Condition',filters.condition)
+    if status != default_status: add_chip('status','Listing status','All listings' if status=='All' else status,default_status)
+    if filters.sort in catalog_filters.ORDER_BY and filters.sort != 'price_asc':
+        add_chip('sort','Sort by',dict(catalog_filters.SORT_OPTIONS)[filters.sort],'price_asc')
+    reset_url = url_for('catalog',scope=scope)+'#catalog'
+    filters_active = bool(chips or filters.errors)
     title = "My listings" if mine else "Liked items" if liked else "Bookings" if booked else "Marketplace catalog"
     return render_template("catalog.html", title=title, rows=rows, hot_offers=hot_offers,
                            categories=categories, people=people, counts=counts,
                            search=search, status=status, category=category,
+                           filters=filters, filter_query=filters.query(), filter_chips=chips,
+                           sort_options=catalog_filters.SORT_OPTIONS, filters_active=filters_active,reset_filters_url=reset_url,
                            conditions=CONDITIONS, statuses=STATUSES,
                            cart_product_ids=cart.get_cart_product_ids(user["student_id"] if user else None),
-                           mine=mine, liked=liked, booked=booked, notice=request.args.get("notice", ""))
+                           mine=mine, liked=liked, booked=booked, notice=request.args.get("notice", "")), 400 if filters.errors else 200
 
 
 @app.get("/sales")
@@ -488,7 +510,10 @@ def rate_product(product_id):
             ON CONFLICT (product_id, student_id) DO UPDATE SET stars=EXCLUDED.stars, updated_at=CURRENT_TIMESTAMP""",
             (product_id, auth.current_student()["student_id"], stars))
     if request.form.get("return_view") == "catalog":
-        return redirect(url_for("catalog", status="All", notice="Your product rating was saved") + f"#item-{product_id}", code=303)
+        return redirect(url_for('catalog',q=request.form.get('return_q',''),
+            category=request.form.get('return_category',''),status=request.form.get('return_status','All'),
+            scope=request.form.get('return_scope',''),notice='Your product rating was saved',
+            **catalog_filters.return_values(request.form)) + f'#item-{product_id}',code=303)
     return redirect(url_for("item_detail", product_id=product_id, notice="Your product rating was saved"), code=303)
 
 
@@ -591,7 +616,7 @@ def like_product(product_id):
         return redirect(url_for('catalog', q=request.form.get('return_q', ''),
                                 category=request.form.get('return_category', ''),
                                 status=request.form.get('return_status', 'Available'),
-                                scope=request.form.get('return_scope', '')) + f'#item-{product_id}', code=303)
+                                scope=request.form.get('return_scope', ''), **catalog_filters.return_values(request.form)) + f'#item-{product_id}', code=303)
     if request.form.get('return_view') == 'liked':
         return redirect(url_for('liked_view'), code=303)
     return redirect(url_for('item_detail', product_id=product_id, notice='Saved to Liked' if desired == '1' else 'Removed from Liked'), code=303)
