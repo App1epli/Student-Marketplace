@@ -1,83 +1,115 @@
-# Smart Search Improvements
+# Улучшение поиска товаров (Smart Search)
 
-Author: Daulet Tanirberdi
+**Автор:** Daulet Tanirberdi (`daulet-tn`)  
+**Роль в проекте:** Database Management & Business Logic
 
-## Previous search
+---
 
-Before this update, catalog search in `backend/app.py` had these problems:
+## 1. Назначение функционала
 
-- It used case-sensitive `LIKE` instead of `ILIKE`.
-- It searched the whole query as one phrase, so changing word order found nothing.
-- Extra spaces inside the query were not cleaned.
-- Special characters like `%`, `_`, and `\` were not escaped.
-- All matching items had the same rank, so a match in the description could appear before a match in the title.
-- Very long queries or queries with many words had no word-count limit.
+Документ подробно описывает реализацию умного поиска товаров в каталоге **Student Marketplace** (`backend/search.py` и `catalog()` в `backend/app.py`), его интеграцию с фильтрами команды (`backend/catalog_filters.py`), ранжирование по релевантности и защиту от некорректных запросов.
 
-## Smart Search improvements
+## 2. Какую проблему решает
 
-The search logic is now in `backend/search.py` and used in `catalog()` in `backend/app.py`:
+При поиске товаров студенты часто вводят слова в разном регистре, в произвольном порядке, с лишними пробелами или ищут товар по части слова. Старый поиск требовал точного порядка символов и не ранжировал результаты по важности.
 
-- **Case-insensitive search (`ILIKE`)**: works for English, Russian, and Kazakh text.
-- **Multi-word search in any order**: the query is split into words, and every word must match at least one field (`product_name`, `description`, `category_name`, or `seller` name).
-- **Partial matches**: searching `calc` still finds `Scientific Calculator`.
-- **Extra spaces**: leading, trailing, and repeated spaces are removed.
-- **Relevance ranking**:
-  1. Available items always come first.
-  2. Exact match in the product name.
-  3. Prefix match in the product name.
-  4. Phrase match in the product name.
-  5. All search words present in the product name.
-  6. More search words in the product name.
-  7. Search words in category or seller name before description-only matches.
-  8. Price and product ID as the final tie-breaker.
-- **Safe limits**: queries longer than 200 characters (aligned with `backend/catalog_filters.py`), queries with more than 8 words, or queries with NUL bytes return no results instead of showing the whole catalog.
+## 3. Как работала система до изменений
 
-## Compatibility with new catalog filters
+До внедрения Smart Search (PR #18):
 
-Smart Search works together with all filters in `backend/catalog_filters.py` and `catalog()`:
+- Использовался регистрозависимый `LIKE` (позже заменённый командой на одиночный `ILIKE` в `catalog_filters.literal_search`).
+- Поиск шёл по всей строке целиком: запрос `"mouse wireless"` не находил `"Wireless Mouse"`.
+- Лишние пробелы не схлопывались, а количество слов не ограничивалось.
+- Все найденные товары сортировались только по цене, поэтому товар с упоминанием слова в описании за 500 ₸ мог оказаться выше точного совпадения в названии за 5 000 ₸.
 
-- `category`, `status`, `scope` (`mine`, `liked`, `booked`)
-- `min_price`, `max_price`, `condition`
-- `sort` (`price_asc`, `price_desc`, `newest`)
-- Filter chips, validation errors, `Hot Offers`, cart, likes, bookings, ratings, and RU/KZ/EN translations.
+## 4. Что было добавлено или улучшено
 
-When the user selects `price_desc` or `newest`, that sort order is used. When the search query is empty, the standard catalog sort order is preserved.
+- Выделен отдельный модуль `backend/search.py` с функциями `escape_like()`, `normalize_query()` и `build_catalog_search()`.
+- Реализован регистронезависимый поиск `ILIKE` для английского, русского и казахского языков.
+- Добавлен многословный поиск с независимостью от порядка слов и частичным совпадением.
+- Добавлено многоуровневое ранжирование по релевантности с сохранением приоритета `Available` товаров и поддержкой явных сортировок `price_desc` и `newest`.
+- Согласовано ограничение длины `MAX_QUERY_LENGTH = 200` с `backend/catalog_filters.py` и введён лимит `MAX_SEARCH_WORDS = 8`.
 
-## Database and security
+## 5. Какие файлы отвечают за реализацию
 
-- All SQL conditions and `ORDER BY` expressions use parameterized queries (`?` placeholders converted to `%s` in `backend/database.py`).
-- Special pattern characters (`\`, `%`, `_`) are escaped with `ESCAPE '\'`.
-- Existing `GROUP BY`, `LEFT JOIN`, and `LATERAL JOIN` optimizations in `catalog()` are preserved.
-- In-process caching (`_CACHE`) only caches the default guest catalog when there is no search query and no active filters, so different search queries do not receive wrong cached results.
+| Файл | Назначение |
+|---|---|
+| `backend/search.py` | Нормализация, валидация лимитов, экранирование и генерация параметризованного SQL |
+| `backend/app.py` | Интеграция `build_catalog_search()` в `catalog()` и проверка кеша |
+| `backend/catalog_filters.py` | Валидация фильтров (`min_price`, `max_price`, `condition`, `sort`) и общий `MAX_QUERY_LENGTH` |
+| `tests/test_search.py` | 15 модульных и интеграционных PostgreSQL-тестов поиска |
 
-## Test results
+## 6. Подробное объяснение принципа работы
 
-All tests were run against isolated local PostgreSQL instances:
+```mermaid
+flowchart TD
+    A["Запрос пользователя q"] --> B["normalize_query(): strip, split, проверка \\x00, <=200 символов, <=8 слов"]
+    B -- "Пустой запрос" --> C["Без фильтра поиска + стандартный ORDER BY"]
+    B -- "Некорректный / превышен лимит" --> D["WHERE 1 = 0 (пустой результат, не весь каталог)"]
+    B -- "Валидные слова" --> E["Для каждого слова: AND (name OR desc OR category OR seller ILIKE '%w%' ESCAPE '\\')"]
+    E --> F{"sort in ('price_desc', 'newest')?"}
+    F -- "Да" --> G["Использовать выбранный filters.order_by"]
+    F -- "Нет (default / price_asc)" --> H["Ранжирование по релевантности + тай-брейкер filters.order_by"]
+```
 
-- **Clean `origin/main` (`cb9e54e`)**: 175 tests ran, 175 passed, 0 failed, 0 errors, 0 skipped.
-- **Adapted `feature/smart-search`**: 190 tests ran, 190 passed, 0 failed, 0 errors, 0 skipped (175 existing tests + 15 tests in `tests/test_search.py`).
+### Уровни релевантности (при непустом поиске)
 
-## Known limitations
+1. Доступные товары (`status = 'Available'`) всегда идут первыми.
+2. Точное совпадение нормализованного запроса в `p.product_name`.
+3. Префиксное совпадение (`<запрос>%`) в `p.product_name`.
+4. Фразовое совпадение (`%<запрос>%`) в `p.product_name`.
+5. Наличие всех искомых слов в `p.product_name` (в любом порядке).
+6. Количество совпавших слов в `p.product_name` по убыванию.
+7. Совпадение всех слов в `c.category_name` или `s.full_name` перед совпадением только в `p.description`.
+8. Детерминированный тай-брейкер: `filters.order_by` (`p.price ASC, p.product_id ASC`).
 
-- **Default `sort=price_asc` from the HTML form**: `frontend/templates/catalog.html` always sends `sort=price_asc` as the first selected option when the search form is submitted. Because `frontend/` was not changed, the backend cannot tell apart "default form submit" and "user explicitly chose `price_asc`". For `price_asc` during a search, relevance ranking is used (with `p.price ASC, p.product_id ASC` as tie-breaker). Explicit `price_desc` and `newest` override relevance.
-- **Out of scope**: fuzzy search (typo tolerance), `pg_trgm`, autocomplete, and pagination are not included in this stage.
+## 7. Примеры реального кода проекта с объяснениями
 
-## How to run and test locally
+Фрагмент из `backend/search.py`:
 
-1. Activate the virtual environment and set your local PostgreSQL URLs:
-   ```bash
-   export DATABASE_URL="postgresql://<user>@127.0.0.1:5432/<local_db>"
-   export TEST_DATABASE_URL="postgresql://<user>@127.0.0.1:5432/<local_db>"
-   ```
-2. Run search tests:
-   ```bash
-   .venv/bin/python -m unittest tests/test_search.py -v
-   ```
-3. Run the full test suite:
-   ```bash
-   .venv/bin/python -m unittest discover -s tests -v
-   ```
-4. Start the local Flask server:
-   ```bash
-   .venv/bin/python app.py
-   ```
+```python
+def escape_like(value: str) -> str:
+    """Escape backslash and LIKE wildcards (% and _) for PostgreSQL ILIKE."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+```
+
+- Порядок замен критичен: сначала экранируется сама обратная косая черта `\`, и только потом `%` и `_`, чтобы добавленные слеши не экранировались повторно.
+
+## 8. Взаимодействие с базой данных
+
+- Все условия в `WHERE` и выражения в `ORDER BY` формируются строго через `?`-плейсхолдеры; порядок аргументов в `catalog()` строго соответствует позициям в SQL: `[uid, uid] + args + order_args`.
+- Оптимизация `GROUP BY` / `LEFT JOIN` (`sr`) и `LEFT JOIN LATERAL` полностью сохранена.
+- In-process кеш `_CACHE` кеширует только `catalog_default` (гостевой каталог без поиска и фильтров), поэтому разные поисковые запросы никогда не получают чужой кеш.
+
+## 9. Примеры использования
+
+- `/?q=mouse+wireless` -> найдёт `"Wireless Mouse"` несмотря на обратный порядок слов.
+- `/?q=100%25` -> найдёт только товары с символом `%` в названии/описании, не весь каталог.
+- `/?q=қазақша+кітап` -> регистронезависимый поиск на казахском языке.
+- `/?q=calculator&category=1&min_price=1000&sort=price_desc` -> совместная работа с фильтрами и явной сортировкой.
+
+## 10. Инструкция по проверке работоспособности
+
+```bash
+export DATABASE_URL="postgresql://<user>@127.0.0.1:5432/<local_db>"
+export TEST_DATABASE_URL="postgresql://<user>@127.0.0.1:5432/<local_db>"
+
+.venv/bin/python -m unittest tests/test_search.py -v
+.venv/bin/python -m unittest discover -s tests -v
+```
+
+Фактический результат прогона на локальном PostgreSQL (до создания ветки документации):
+- На чистом `origin/main` (`cb9e54e`): **175 passed, 0 failed, 0 errors, 0 skipped**.
+- На адаптированной `feature/smart-search`: **190 passed, 0 failed, 0 errors, 0 skipped** (175 тестов команды + 15 тестов в `tests/test_search.py`).
+
+## 11. Известные ограничения
+
+- **Стандартное значение `sort=price_asc` в HTML-форме:** `frontend/templates/catalog.html` всегда отправляет `sort=price_asc` как первый выбранный пункт `<select name="sort">` при отправке формы. Без изменения `frontend/` бэкенд не может отличить «пользователь нажал Search» от «пользователь явно выбрал `price_asc`». Поэтому при `price_asc` в поиске используется релевантность (с тай-брейкером по цене), а явные `price_desc` и `newest` переопределяют сортировку.
+- Поиск с опечатками (fuzzy search / `pg_trgm`), автодополнение и пагинация не входят в текущий этап.
+
+## 12. Возможные вопросы преподавателя и ответы на них
+
+- **Вопрос:** *Почему поиск по `ILIKE '%word%'` защищён от SQL-инъекций, даже если ввести `' OR '1'='1`?*  
+  **Ответ:** Пользовательский ввод никогда не подставляется в строку SQL. Он передаётся отдельным параметром в `cursor.execute(statement, params)`, поэтому драйвер `psycopg2` обрабатывает его исключительно как строковое значение, а не как SQL-код.
+- **Вопрос:** *Что произойдёт, если злоумышленник передаст 10 000 символов или 50 слов в `?q=`?*  
+  **Ответ:** `normalize_query()` отклонит такой запрос (`is_valid = False`), `catalog_filters` вернёт ошибку валидации (при `> 200` символов), а `build_catalog_search()` добавит `1 = 0`, поэтому БД не будет перегружена и не отдаст весь каталог.
