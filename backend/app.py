@@ -22,6 +22,7 @@ from backend.cards import add_card, get_card
 from backend.media import prepare_photos
 from backend.session_config import PersistentSessionInterface
 from backend.catalog_images import sample_image
+from backend.search import build_catalog_search
 
 ROOT = Path(__file__).resolve().parents[1]
 app = Flask(__name__, template_folder=str(ROOT / "frontend/templates"), static_folder=None)
@@ -130,7 +131,8 @@ def catalog():
     booked = request.args.get("scope") == "booked"
     if (mine or liked or booked) and not user:
         return redirect(url_for("auth.login", next=url_for('catalog', scope=request.args.get('scope'), status='All')))
-    search = request.args.get("q", "").strip()
+    raw_search = request.args.get("q", "")
+    search = raw_search.replace("\x00", "").strip()
     status = request.args.get("status", "All" if liked else "Available")
     if status not in STATUSES:
         status = "Available"
@@ -158,9 +160,9 @@ def catalog():
     if category:
         clauses.append("p.category_id = ?")
         args.append(int(category))
-    if search:
-        clauses.append("(p.product_name LIKE ? OR p.description LIKE ? OR c.category_name LIKE ? OR s.full_name LIKE ?)")
-        args.extend([f"%{search}%"] * 4)
+    search_clauses, search_args, order_by_sql, order_args = build_catalog_search(raw_search)
+    clauses.extend(search_clauses)
+    args.extend(search_args)
     where = " WHERE " + " AND ".join(clauses) if clauses else ""
     with connect() as conn:
         categories = conn.execute("SELECT category_id, category_name FROM categories WHERE is_active ORDER BY category_name").fetchall()
@@ -190,7 +192,7 @@ def catalog():
                 WHERE {profiles.completed_sql(product='pr')}
                 GROUP BY pr.seller_id
             ) sr ON sr.seller_id=s.student_id""" + where +
-            " ORDER BY CASE p.status WHEN 'Available' THEN 0 ELSE 1 END, p.price, p.product_id", [user["student_id"] if user else None]*2 + args).fetchall()
+            " ORDER BY " + order_by_sql, [user["student_id"] if user else None]*2 + args + order_args).fetchall()
         counts = {row["status"]: row["n"] for row in conn.execute("SELECT status, COUNT(*) AS n FROM products GROUP BY status")}
 
         hot_offers = conn.execute(
