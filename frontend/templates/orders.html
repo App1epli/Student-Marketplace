@@ -1,0 +1,124 @@
+{% extends 'base.html' %}
+{% from 'icons.html' import icon %}
+{% block content %}
+<section class="orders-page" style="display: grid; gap: 20px;">
+  <div class="panel-heading catalog-heading">
+    <h1>{{ _('Orders') }}</h1>
+    <span class="listing-count">{{ count_label('order', my_orders|length) }}</span>
+  </div>
+
+  <div class="panel" style="display: grid; gap: 14px;">
+    <div class="panel-heading">
+      <h2>{{ _('My purchases') }}</h2>
+    </div>
+    {% if my_orders %}
+    {% for order in my_orders %}
+    <article class="panel" style="padding: 16px; display: grid; gap: 12px; border: 1px solid var(--border, #e5dfe3);">
+      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+        <div>
+          <strong>{{ _('Order') }} #{{ order.order_id }}</strong>
+          <span class="subtle" style="margin-left: 8px;">{{ _(order.pickup_location) }}</span>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span class="badge">{{ _(order.status) }}</span>
+          <strong>{{ order.total_amount|money }}</strong>
+          {% if order.status == 'Pending' %}
+          <form method="post" action="{{ url_for('order_cancel', order_id=order.order_id) }}" style="display: inline;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="text-button">{{ _('Cancel order') }}</button>
+          </form>
+          {% endif %}
+        </div>
+      </div>
+
+      {% if order.discount_amount > 0 %}
+      <p class="hint">{{ _('Subtotal') }}: {{ order.subtotal|money }} · {{ _('Promo code') }} ({{ order.coupon_code }}): -{{ order.discount_amount|money }}</p>
+      {% endif %}
+
+      <div style="display: grid; gap: 8px;">
+        {% for item in order['items'] %}
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 8px; border-top: 1px solid var(--border, #eee);">
+          <div>
+            <a href="{{ url_for('item_detail', product_id=item.product_id) }}"><strong>{{ item.product_name }}</strong></a>
+            <span class="subtle"> · {{ item.seller_name }}</span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 10px;">
+            <span>{{ item.unit_price|money }}</span>
+            <span class="tag">{{ _(item.item_status) }}</span>
+            {% if current_user and item.item_status != 'Cancelled' %}
+            <form method="post" action="{{ url_for('messenger.start') }}" style="display: inline;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="product_id" value="{{ item.product_id }}">
+              <button type="submit" class="secondary small">{{ icon('message-square') }} {{ _('Message seller') }}</button>
+            </form>
+            {% endif %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    </article>
+    {% endfor %}
+    {% else %}
+    <div class="empty">
+      <div class="empty-icon">{{ icon('shopping-bag') }}</div>
+      <strong>{{ _('No orders yet') }}</strong>
+      <p>{{ _('Checkout multiple items together from your cart to track campus pickup here.') }}</p>
+      <a class="button secondary" href="{{ url_for('cart_view') }}">{{ _('Go to cart') }}</a>
+    </div>
+    {% endif %}
+  </div>
+
+  {% if current_user %}
+  <div class="panel" style="display: grid; gap: 14px;">
+    <div class="panel-heading">
+      <h2>{{ _('Incoming orders to fulfill') }}</h2>
+      <span class="tag">{{ seller_items|length }}</span>
+    </div>
+    {% if seller_items %}
+    <div style="overflow-x: auto;">
+      <table style="width: 100%; border-collapse: collapse;">
+        <thead>
+          <tr>
+            <th style="text-align: left; padding: 8px;">{{ _('Order') }}</th>
+            <th style="text-align: left; padding: 8px;">{{ _('Item') }}</th>
+            <th style="text-align: left; padding: 8px;">{{ _('Buyer') }}</th>
+            <th style="text-align: left; padding: 8px;">{{ _('Pickup') }}</th>
+            <th style="text-align: left; padding: 8px;">{{ _('Price') }}</th>
+            <th style="text-align: left; padding: 8px;">{{ _('Status') }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for sitem in seller_items %}
+          <tr style="border-top: 1px solid var(--border, #eee);">
+            <td style="padding: 8px;">#{{ sitem.order_id }}</td>
+            <td style="padding: 8px;"><a href="{{ url_for('item_detail', product_id=sitem.product_id) }}">{{ sitem.product_name }}</a></td>
+            <td style="padding: 8px;">{{ sitem.buyer_name }}</td>
+            <td style="padding: 8px;">{{ _(sitem.pickup_location) }}</td>
+            <td style="padding: 8px;">{{ sitem.unit_price|money }}</td>
+            <td style="padding: 8px;">
+              {% if sitem.item_status == 'Cancelled' %}
+              <span class="badge">{{ _('Cancelled') }}</span>
+              {% else %}
+              <form method="post" action="{{ url_for('order_item_status', order_item_id=sitem.order_item_id) }}" style="display: flex; gap: 6px; align-items: center;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <select name="item_status">
+                  {% for st in item_statuses %}
+                  <option value="{{ st }}" {% if sitem.item_status == st %}selected{% endif %}>{{ _(st) }}</option>
+                  {% endfor %}
+                </select>
+                <button type="submit" class="secondary small">{{ _('Save') }}</button>
+              </form>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="subtle">{{ _('No incoming cart orders for your listings yet.') }}</p>
+    {% endif %}
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

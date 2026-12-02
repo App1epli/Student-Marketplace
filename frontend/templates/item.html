@@ -26,6 +26,33 @@
     </div>
     <p id="share-feedback" class="hint" role="status"></p>
     <p class="hint">{{ _('Demo payments · No real charges') }}</p>
+    {% if product.status == 'Available' and current_user and current_user.student_id != product.seller_id %}
+    <details class="panel" style="margin: 14px 0; padding: 14px;">
+      <summary style="cursor: pointer; font-weight: 600;">{{ _('Make a price offer') }}</summary>
+      <form method="post" action="{{ url_for('make_product_offer', product_id=product.product_id) }}" style="margin-top: 12px; display: grid; gap: 10px;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>{{ _('Your offer (KZT)') }}
+          <input type="number" name="offered_price" min="1" step="50" max="{{ product.price }}" value="{{ (product.price * 0.9)|int }}" required>
+        </label>
+        <label>{{ _('Message to seller (optional)') }}
+          <input type="text" name="message" maxlength="300" placeholder="{{ _('Can we meet at the campus atrium?') }}">
+        </label>
+        <button type="submit" class="secondary">{{ _('Send offer') }}</button>
+      </form>
+      {% if my_offers %}
+      <div style="margin-top: 10px; font-size: 0.9rem;">
+        <strong>{{ _('Your recent offers:') }}</strong>
+        <ul style="margin: 6px 0 0; padding-left: 18px;">
+          {% for off in my_offers %}
+          <li>{{ off.offered_price|money }} — <span class="badge">{{ _(off.status) }}</span></li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endif %}
+    </details>
+    {% elif product.status == 'Available' and not current_user %}
+    <p class="hint">{{ _('Want to bargain on the price?') }} <a href="{{ url_for('auth.login', next='/items/' ~ product.product_id) }}">{{ _('Log in to make an offer') }}</a></p>
+    {% endif %}
     {{ product_stars(product.product_id, product_rating[0], product_rating[1], my_stars) }}
     {{ sale_controls(product.product_id, product.seller_id, product.status) }}
     {% if current_user and current_user.student_id == product.seller_id and product.status == 'Available' %}<div class="item-actions"><a class="button secondary" href="{{ url_for('edit_listing', product_id=product.product_id) }}">{{ _('Edit Listing') }}</a><a class="button secondary" href="{{ url_for('promote_listing', product_id=product.product_id) }}">{{ _('Promote') }}</a></div>{% endif %}

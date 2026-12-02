@@ -33,6 +33,9 @@
     <a class="{{ 'active' if request.args.get('scope') == 'liked' else '' }}" href="{{ url_for('liked_view') }}">{{ icon('heart') }} <span>{{ _('Liked items') }}</span></a>
     <a class="{{ 'active' if request.args.get('scope') == 'booked' else '' }}" href="{{ url_for('bookings_view') }}">{{ icon('calendar') }} <span>{{ _('Bookings') }}</span></a>
     <a class="{{ 'active' if request.path == '/cart' else '' }}" href="{{ url_for('cart_view') }}">{{ icon('shopping-cart') }} <span>{{ _('Cart') }}</span>{% if cart_count %}<span class="nav-count">{{ cart_count }}</span>{% endif %}</a>
+    <a class="{{ 'active' if request.path == '/orders' else '' }}" href="{{ url_for('orders_view') }}">{{ icon('shopping-bag') }} <span>{{ _('Orders') }}</span></a>
+    <a class="{{ 'active' if request.path == '/offers' else '' }}" href="{{ url_for('offers_view') }}">{{ icon('chevrons-up-down') }} <span>{{ _('Offers') }}</span>{% if pending_offers_count %}<span class="nav-count">{{ pending_offers_count }}</span>{% endif %}</a>
+    <a class="{{ 'active' if request.path == '/requests' else '' }}" href="{{ url_for('requests_view') }}">{{ icon('search') }} <span>{{ _('Looking for') }}</span></a>
   </nav>
   <div class="sidebar-bottom">
     <div class="sidebar-profile">
@@ -62,6 +65,7 @@
   </header>
   <main id="main-content" tabindex="-1">
     {% if notice %}<div class="notice" role="status"><span class="notice-icon">{{ icon('check') }}</span><span>{{ _(notice) }}</span></div>{% endif %}
+    {% if error %}<div class="notice error" role="alert"><span class="notice-icon">{{ icon('x') }}</span><span>{{ _(error) }}</span></div>{% endif %}
     {% block content %}{% endblock %}
   </main>
   <footer class="site-footer">

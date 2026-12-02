@@ -23,10 +23,14 @@
     {% if request.args.get('scope') %}<input type="hidden" name="scope" value="{{ request.args.get('scope') }}">{% endif %}
     <input type="hidden" name="category" value="{{ category }}">
     <div class="search-field">{{ icon('search') }}<input name="q" placeholder="{{ _('Search by item, description, or seller') }}" value="{{ search }}" aria-label="{{ _('Search listings') }}"></div>
+    <input type="number" name="min_price" min="0" step="100" placeholder="{{ _('Min price') }}" value="{{ min_price }}" aria-label="{{ _('Minimum price') }}" style="max-width: 120px;">
+    <input type="number" name="max_price" min="0" step="100" placeholder="{{ _('Max price') }}" value="{{ max_price }}" aria-label="{{ _('Maximum price') }}" style="max-width: 120px;">
     <div class="select-field"><select name="status" aria-label="{{ _('Listing status') }}">{% for value in statuses %}<option value="{{ value }}" {% if status == value %}selected{% endif %}>{{ _('All listings' if value == 'All' else value) }}</option>{% endfor %}</select>{{ icon('chevron-down') }}</div>
+    <div class="select-field"><select name="sort" aria-label="{{ _('Sort order') }}">{% for code, label in sort_options %}<option value="{{ code }}" {% if sort == code %}selected{% endif %}>{{ _(label) }}</option>{% endfor %}</select>{{ icon('chevron-down') }}</div>
     <button type="submit">{{ _('Search') }}</button>
-    {% if search or category %}<a class="reset-filters" href="{{ url_for('catalog', status=status, scope=request.args.get('scope')) }}">{{ _('Reset') }}</a>{% endif %}
+    {% if search or category or min_price or max_price or sort != 'default' %}<a class="reset-filters" href="{{ url_for('catalog', status=status, scope=request.args.get('scope')) }}">{{ _('Reset') }}</a>{% endif %}
   </form>
+  <p class="hint" style="margin-top: 8px;">{{ _('Looking for something specific?') }} <a href="{{ url_for('requests_view') }}">{{ _('Post a request on the Looking For board') }} →</a></p>
   {% if hot_offers %}
   <div class="hot-offers"><strong>{{ _('Hot Offers') }}</strong><div class="hot-offer-list">{% for offer in hot_offers %}<a href="{{ url_for('item_detail', product_id=offer.product_id) }}">{% if offer.photo_id %}<img src="{{ url_for('product_photo', photo_id=offer.photo_id) }}" alt="" loading="lazy">{% elif sample_image(offer.product_name, offer.category_name) %}<img src="{{ sample_image(offer.product_name, offer.category_name) }}" alt="" loading="lazy">{% endif %}<span>{{ offer.product_name }}<small>{{ offer.price|money }}</small></span></a>{% endfor %}</div></div>
   {% endif %}
