@@ -34,7 +34,14 @@
     </a>
     {% endif %}
     {% if is_admin %}
-    <a class="{{ 'active' if request.path.startswith('/admin') else '' }}" href="{{ url_for('admin.dashboard') }}">{{ icon('shield-check') }} <span>{{ _('Admin Dashboard') }}</span></a>
+    <a class="{{ 'active' if request.path.startswith('/admin') and request.path != '/admin/security' else '' }}" href="{{ url_for('admin.dashboard') }}">
+      {{ icon('shield-check') }}
+      <span>{{ _('Admin Dashboard') }}</span>
+    </a>
+    <a class="{{ 'active' if request.path == '/admin/security' else '' }}" href="{{ url_for('security.dashboard') }}">
+      {{ icon('shield-check') }}
+      <span>Security Dashboard</span>
+    </a>
     {% endif %}
     <a class="sell-nav{{ ' active' if request.path == '/sell' else '' }}" href="{{ url_for('sell') }}">{{ icon('plus-circle') }} <span>{{ _('Sell an item') }}</span></a>
     <a class="{{ 'active' if request.path.startswith('/my-listings') or request.path.startswith('/listings') else '' }}" href="{{ url_for('my_listings') }}">{{ icon('tag') }} <span>{{ _('My listings') }}</span></a>

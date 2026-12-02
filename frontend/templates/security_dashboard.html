@@ -1,0 +1,315 @@
+
+{% extends "base.html" %}
+
+{% block content %}
+
+<style>
+.security-dashboard {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+}
+
+.security-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 16px;
+}
+
+.security-card {
+    background: #fff;
+    border: 1px solid #e8e5e3;
+    border-radius: 14px;
+    padding: 24px;
+}
+
+.security-card h2 {
+    font-size: 32px;
+    margin: 12px 0;
+}
+
+.security-card p {
+    color: #777;
+    margin: 0;
+}
+
+.security-panel {
+    background: #fff;
+    border: 1px solid #e8e5e3;
+    border-radius: 14px;
+    padding: 24px;
+}
+
+.security-active {
+    border-left: 4px solid #27845c;
+}
+
+.security-bar {
+    background: #f1eeee;
+    height: 12px;
+    border-radius: 8px;
+    overflow: hidden;
+    margin: 10px 0 22px;
+}
+
+.security-bar progress {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: none;
+    appearance: none;
+}
+
+.security-bar progress::-webkit-progress-bar {
+    background: #f1eeee;
+    border-radius: 8px;
+}
+
+.security-bar progress::-webkit-progress-value {
+    border-radius: 8px;
+}
+
+.bar-success::-webkit-progress-value {
+    background: #27845c;
+}
+
+.bar-failed::-webkit-progress-value {
+    background: #d99043;
+}
+
+.bar-blocked::-webkit-progress-value {
+    background: #c53030;
+}
+
+.bar-success {
+    accent-color: #27845c;
+}
+
+.bar-failed {
+    accent-color: #d99043;
+}
+
+.bar-blocked {
+    accent-color: #c53030;
+}
+
+.security-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 20px;
+}
+
+.security-table th,
+.security-table td {
+    padding: 14px;
+    border-bottom: 1px solid #eee;
+    text-align: left;
+}
+
+.security-status {
+    font-weight: 600;
+    border-radius: 6px;
+    padding: 6px 10px;
+}
+
+.security-success {
+    color: #27845c;
+    background: #e9f5ee;
+}
+
+.security-failed {
+    color: #b77924;
+    background: #fff4df;
+}
+
+.security-blocked {
+    color: #c53030;
+    background: #fdeaea;
+}
+
+.security-other,
+.security-errors {
+    color: #666;
+    background: #eee;
+}
+
+.security-footer {
+    color: #777;
+    font-size: 13px;
+}
+</style>
+
+<div class="security-dashboard">
+
+    <div>
+        <p style="color:#754963;font-weight:600;">
+            ARCHITECTURE & SECURITY
+        </p>
+
+        <h1>Security Dashboard</h1>
+
+        <p>Monitor login activity and security events.</p>
+    </div>
+
+    <div class="security-grid">
+
+        <div class="security-card">
+            <p>Total Login Attempts</p>
+            <h2 style="color:#50233f;">
+                {{ stats.get('total', 0) }}
+            </h2>
+            <p>All login POST requests</p>
+        </div>
+
+        <div class="security-card">
+            <p>Successful Logins</p>
+            <h2 style="color:#27845c;">
+                {{ stats.get('success', 0) }}
+            </h2>
+            <p>Authenticated users</p>
+        </div>
+
+        <div class="security-card">
+            <p>Failed Logins</p>
+            <h2 style="color:#b77924;">
+                {{ stats.get('failed', 0) }}
+            </h2>
+            <p>Invalid credentials</p>
+        </div>
+
+        <div class="security-card">
+            <p>Blocked Attempts</p>
+            <h2 style="color:#c53030;">
+                {{ stats.get('blocked', 0) }}
+            </h2>
+            <p>Rate limit exceeded</p>
+        </div>
+
+    </div>
+
+    <section class="security-panel security-active">
+
+        <h2 style="color:#27845c;">
+            ● Rate Limiting Active
+        </h2>
+
+        <p>5 failed login attempts per 60 seconds per IP.</p>
+
+        <p>Blocked requests return HTTP 429.</p>
+
+        <p>
+            Login server errors: {{ stats.get('errors', 0) }}
+        </p>
+
+        <p>
+            Other login responses: {{ stats.get('other', 0) }}
+        </p>
+
+    </section>
+
+    <section class="security-panel">
+
+        <h2>Login Activity</h2>
+
+        {% set total = stats.get('total', 0) or 1 %}
+
+        <p>
+            Successful logins — {{ stats.get('success', 0) }}
+        </p>
+
+        <div class="security-bar">
+            <progress
+                class="bar-success"
+                value="{{ stats.get('success', 0) }}"
+                max="{{ total }}"
+                aria-label="Successful logins">
+            </progress>
+        </div>
+
+        <p>
+            Failed logins — {{ stats.get('failed', 0) }}
+        </p>
+
+        <div class="security-bar">
+            <progress
+                class="bar-failed"
+                value="{{ stats.get('failed', 0) }}"
+                max="{{ total }}"
+                aria-label="Failed logins">
+            </progress>
+        </div>
+
+        <p>
+            Blocked attempts — {{ stats.get('blocked', 0) }}
+        </p>
+
+        <div class="security-bar">
+            <progress
+                class="bar-blocked"
+                value="{{ stats.get('blocked', 0) }}"
+                max="{{ total }}"
+                aria-label="Blocked attempts">
+            </progress>
+        </div>
+
+    </section>
+
+    <section class="security-panel" style="overflow-x:auto;">
+
+        <h2>Recent Security Events</h2>
+
+        <table class="security-table">
+
+            <thead>
+                <tr>
+                    <th>Time</th>
+                    <th>Event</th>
+                    <th>HTTP Status</th>
+                </tr>
+            </thead>
+
+            <tbody>
+
+                {% for event in events %}
+
+                <tr>
+                    <td>{{ event.time }}</td>
+
+                    <td>{{ event.event }}</td>
+
+                    <td>
+                        <span class="security-status security-{{ event.category }}">
+                            {{ event.status }}
+                        </span>
+                    </td>
+                </tr>
+
+                {% else %}
+
+                <tr>
+                    <td colspan="3">
+                        No security events recorded yet.
+                    </td>
+                </tr>
+
+                {% endfor %}
+
+            </tbody>
+
+        </table>
+
+    </section>
+
+    <div>
+        <a class="button" href="{{ url_for('security.dashboard') }}">
+            Refresh Dashboard
+        </a>
+    </div>
+
+    <p class="security-footer">
+        Statistics are stored in memory and reset when the server restarts.
+    </p>
+
+</div>
+
+{% endblock %}
