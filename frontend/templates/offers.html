@@ -27,7 +27,7 @@
           <tr style="border-top: 1px solid var(--border, #eee);">
             <td style="padding: 8px;"><a href="{{ url_for('item_detail', product_id=off.product_id) }}">{{ off.product_name }}</a></td>
             <td style="padding: 8px;">{{ off.buyer_name }}</td>
-            <td style="padding: 8px;">{{ off.listed_price|money }}</td>
+            <td style="padding: 8px;">{{ off.original_price|money }}</td>
             <td style="padding: 8px;"><strong>{{ off.offered_price|money }}</strong></td>
             <td style="padding: 8px;">{{ off.message or '—' }}</td>
             <td style="padding: 8px;">
@@ -71,7 +71,7 @@
           <tr style="border-top: 1px solid var(--border, #eee);">
             <td style="padding: 8px;"><a href="{{ url_for('item_detail', product_id=off.product_id) }}">{{ off.product_name }}</a></td>
             <td style="padding: 8px;">{{ off.seller_name }}</td>
-            <td style="padding: 8px;">{{ off.listed_price|money }}</td>
+            <td style="padding: 8px;">{{ off.original_price|money }}</td>
             <td style="padding: 8px;"><strong>{{ off.offered_price|money }}</strong></td>
             <td style="padding: 8px;"><span class="badge">{{ _(off.status) }}</span></td>
             <td style="padding: 8px; display: flex; gap: 6px; flex-wrap: wrap;">

@@ -166,6 +166,9 @@ class FeaturePostgreSQLTests(unittest.TestCase):
 
         # Buyer 2 adds both p1 and p2 to cart, applies STUDENT10 (-10% of 4000 = 400 -> 3600)
         self.sign_in(2)
+        outgoing = self.client.get("/offers")
+        self.assertEqual(outgoing.status_code, 200)
+        self.assertIn(b"Buy at offer price", outgoing.data)
         post_form(self.client, f"/cart/toggle/{p1}")
         post_form(self.client, f"/cart/toggle/{p2}")
         resp = post_form(self.client, "/cart/coupon", {"action": "apply", "code": "STUDENT10"})
