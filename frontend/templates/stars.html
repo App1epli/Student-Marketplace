@@ -6,6 +6,7 @@
   <form method="post" action="{{ url_for('rate_product', product_id=product_id) }}" class="star-rating-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="return_view" value="{{ return_view }}">
+    {% if return_view=='catalog' %}{% for key in ['q','category','status','scope','min_price','max_price','condition','sort'] %}<input type="hidden" name="return_{{ key }}" value="{{ request.args.get(key,'All' if key=='status' else 'price_asc' if key=='sort' else '') }}">{% endfor %}{% endif %}
     <fieldset class="star-fieldset"><legend>{{ _('Your rating: {stars}/5 — click to change', stars=my_stars) if my_stars else _('Click a star to rate this item') }}</legend>
     <div class="star-buttons">{% for n in range(1,6) %}<button type="submit" name="stars" value="{{ n }}" class="star-button {{ 'filled' if my_stars and n <= my_stars else '' }}" aria-label="{{ _('Rate {stars} out of 5 stars', stars=n) }}" title="{{ _('{stars} out of 5 stars', stars=n) }}">{{ icon('star') }}</button>{% endfor %}</div></fieldset>
   </form>

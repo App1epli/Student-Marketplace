@@ -2,7 +2,10 @@
 {% from 'icons.html' import icon %}
 {% from 'marketplace_card.html' import product_card with context %}
 {% block content %}
-{% if not mine and not liked and not booked %}
+{% set filters = filters|default({'min_price':'','max_price':'','condition':'','sort':'price_asc','errors':{}}) %}
+{% set filter_query = filter_query|default({}) %}
+{% set reset_filters_url = reset_filters_url|default(url_for('catalog',scope=request.args.get('scope')) ~ '#catalog') %}
+{% if not mine and not liked and not booked and not filters_active %}
 <section class="hero" aria-labelledby="hero-heading">
   <img class="hero-photo" src="/static/images/campus-lounge.png" alt="{{ _('University students in a campus lounge') }}" width="1376" height="768" fetchpriority="high">
   <div class="hero-content">
@@ -16,27 +19,29 @@
 <section class="catalog-section" id="catalog" aria-labelledby="catalog-heading">
   <div class="panel-heading catalog-heading"><h2 id="catalog-heading">{{ _(title) }}</h2><span class="listing-count">{{ count_label('listing', rows|length) }}</span></div>
   <nav class="category-filter" aria-label="{{ _('Filter by category') }}">
-    <a href="{{ url_for('catalog', q=search, status=status, scope=request.args.get('scope'), category='') }}" class="category-link{{ ' is-active' if not category else '' }}" {% if not category %}aria-current="page"{% endif %}>{{ _('All categories') }}</a>
-    {% for c in categories %}<a href="{{ url_for('catalog', q=search, status=status, scope=request.args.get('scope'), category=c.category_id) }}" class="category-link{{ ' is-active' if c.category_id|string == category else '' }}" {% if c.category_id|string == category %}aria-current="page"{% endif %}>{{ _(c.category_name) }}</a>{% endfor %}
+    <a href="{{ url_for('catalog', q=search, status=status, scope=request.args.get('scope'), category='', _anchor='catalog', **filter_query) }}" class="category-link{{ ' is-active' if not category else '' }}" {% if not category %}aria-current="page"{% endif %}>{{ _('All categories') }}</a>
+    {% for c in categories %}<a href="{{ url_for('catalog', q=search, status=status, scope=request.args.get('scope'), category=c.category_id, _anchor='catalog', **filter_query) }}" class="category-link{{ ' is-active' if c.category_id|string == category else '' }}" {% if c.category_id|string == category %}aria-current="page"{% endif %}>{{ _(c.category_name) }}</a>{% endfor %}
   </nav>
-  <form class="filters catalog-filters" method="get" action="/">
+  <form class="filters catalog-filters catalog-search-form" method="get" action="/#catalog" aria-label="{{ _('Search and filter listings') }}">
     {% if request.args.get('scope') %}<input type="hidden" name="scope" value="{{ request.args.get('scope') }}">{% endif %}
     <input type="hidden" name="category" value="{{ category }}">
-    <div class="search-field">{{ icon('search') }}<input name="q" placeholder="{{ _('Search by item, description, or seller') }}" value="{{ search }}" aria-label="{{ _('Search listings') }}"></div>
-    <input type="number" name="min_price" min="0" step="100" placeholder="{{ _('Min price') }}" value="{{ min_price }}" aria-label="{{ _('Minimum price') }}" style="max-width: 120px;">
-    <input type="number" name="max_price" min="0" step="100" placeholder="{{ _('Max price') }}" value="{{ max_price }}" aria-label="{{ _('Maximum price') }}" style="max-width: 120px;">
-    <div class="select-field"><select name="status" aria-label="{{ _('Listing status') }}">{% for value in statuses %}<option value="{{ value }}" {% if status == value %}selected{% endif %}>{{ _('All listings' if value == 'All' else value) }}</option>{% endfor %}</select>{{ icon('chevron-down') }}</div>
-    <div class="select-field"><select name="sort" aria-label="{{ _('Sort order') }}">{% for code, label in sort_options %}<option value="{{ code }}" {% if sort == code %}selected{% endif %}>{{ _(label) }}</option>{% endfor %}</select>{{ icon('chevron-down') }}</div>
-    <button type="submit">{{ _('Search') }}</button>
-    {% if search or category or min_price or max_price or sort != 'default' %}<a class="reset-filters" href="{{ url_for('catalog', status=status, scope=request.args.get('scope')) }}">{{ _('Reset') }}</a>{% endif %}
+    {% if filters.errors %}<div class="catalog-filter-errors" role="alert"><strong>{{ _('Check your filters') }}</strong><ul>{% for key,message in filters.errors.items() %}<li><a href="#{{ 'catalog-search' if key=='q' else 'filter-' ~ key }}">{{ _(message) }}</a></li>{% endfor %}</ul></div>{% endif %}
+    <div class="search-field"><label for="catalog-search" class="sr-only">{{ _('Search listings') }}</label>{{ icon('search') }}<input id="catalog-search" name="q" maxlength="200" placeholder="{{ _('Search by item, description, or seller') }}" value="{{ search }}" aria-label="{{ _('Search listings') }}"{% if filters.errors.get('q') %} aria-invalid="true"{% endif %}></div>
+    <div class="catalog-filter-control"><label for="filter-status">{{ _('Listing status') }}</label><div class="select-field"><select id="filter-status" name="status" aria-label="{{ _('Listing status') }}">{% for value in statuses %}<option value="{{ value }}" {% if status == value %}selected{% endif %}>{{ _('All listings' if value == 'All' else value) }}</option>{% endfor %}</select>{{ icon('chevron-down') }}</div></div>
+    <div class="catalog-filter-control"><label for="filter-min_price">{{ _('Minimum price') }} (₸)</label><input id="filter-min_price" name="min_price" inputmode="decimal" value="{{ filters.min_price }}" maxlength="11" placeholder="0"{% if filters.errors.get('min_price') %} aria-invalid="true" aria-describedby="error-min-price"{% endif %}>{% if filters.errors.get('min_price') %}<small class="catalog-field-error" id="error-min-price">{{ _(filters.errors.min_price) }}</small>{% endif %}</div>
+    <div class="catalog-filter-control"><label for="filter-max_price">{{ _('Maximum price') }} (₸)</label><input id="filter-max_price" name="max_price" inputmode="decimal" value="{{ filters.max_price }}" maxlength="11" placeholder="{{ _('Any price') }}"{% if filters.errors.get('max_price') %} aria-invalid="true" aria-describedby="error-max-price"{% endif %}>{% if filters.errors.get('max_price') %}<small class="catalog-field-error" id="error-max-price">{{ _(filters.errors.max_price) }}</small>{% endif %}</div>
+    <div class="catalog-filter-control"><label for="filter-condition">{{ _('Condition') }}</label><div class="select-field"><select id="filter-condition" name="condition"{% if filters.errors.get('condition') %} aria-invalid="true"{% endif %}><option value="">{{ _('Any condition') }}</option>{% for value in conditions|default(['New','Like New','Good','Fair']) %}<option value="{{ value }}"{% if filters.condition==value %} selected{% endif %}>{{ _(value) }}</option>{% endfor %}</select>{{ icon('chevron-down') }}</div></div>
+    <div class="catalog-filter-control"><label for="filter-sort">{{ _('Sort by') }}</label><div class="select-field"><select id="filter-sort" name="sort"{% if filters.errors.get('sort') %} aria-invalid="true"{% endif %}>{% for key,label in sort_options|default([('price_asc','Price: low to high'),('price_desc','Price: high to low'),('newest','Newest first')]) %}<option value="{{ key }}"{% if filters.sort==key %} selected{% endif %}>{{ _(label) }}</option>{% endfor %}</select>{{ icon('chevron-down') }}</div></div>
+    <div class="catalog-filter-actions"><button type="submit">{{ _('Search') }}</button><a class="reset-filters" href="{{ reset_filters_url }}">{{ _('Reset filters') }}</a></div>
   </form>
   <p class="hint" style="margin-top: 8px;">{{ _('Looking for something specific?') }} <a href="{{ url_for('requests_view') }}">{{ _('Post a request on the Looking For board') }} →</a></p>
-  {% if hot_offers %}
+  {% if filter_chips %}<nav class="catalog-active-filters" aria-label="{{ _('Active filters') }}">{% for chip in filter_chips %}<a class="catalog-filter-chip" href="{{ chip.url }}" aria-label="{{ _('Remove filter: {label} — {value}',label=_(chip.label),value=_(chip.value) if chip.translate_value else chip.value) }}"><span>{{ _(chip.label) }}: {{ _(chip.value) if chip.translate_value else chip.value }}</span><span aria-hidden="true">×</span></a>{% endfor %}</nav>{% endif %}
+  {% if hot_offers and not filters_active %}
   <div class="hot-offers"><strong>{{ _('Hot Offers') }}</strong><div class="hot-offer-list">{% for offer in hot_offers %}<a href="{{ url_for('item_detail', product_id=offer.product_id) }}">{% if offer.photo_id %}<img src="{{ url_for('product_photo', photo_id=offer.photo_id) }}" alt="" loading="lazy">{% elif sample_image(offer.product_name, offer.category_name) %}<img src="{{ sample_image(offer.product_name, offer.category_name) }}" alt="" loading="lazy">{% endif %}<span>{{ offer.product_name }}<small>{{ offer.price|money }}</small></span></a>{% endfor %}</div></div>
   {% endif %}
   <div class="catalog product-grid">
     {% for r in rows %}{{ product_card(r) }}{% else %}
-    <div class="empty"><div class="empty-icon">{{ icon('search') }}</div><strong>{{ _('No listings found') }}</strong><p>{{ _('Try another search or choose a different category.') }}</p></div>
+    <div class="empty"><div class="empty-icon">{{ icon('search') }}</div><strong>{{ _('Check your filters' if filters.errors else 'No listings found') }}</strong><p>{{ _('Correct the highlighted fields and search again.' if filters.errors else 'Try a wider price range, another condition, or fewer search terms.') }}</p><a class="button secondary" href="{{ reset_filters_url }}">{{ _('Reset filters') }}</a></div>
     {% endfor %}
   </div>
 </section>
