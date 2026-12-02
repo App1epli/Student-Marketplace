@@ -98,7 +98,7 @@ class FeatureUnitTests(unittest.TestCase):
         with patch("backend.app.connect", return_value=FakeConn()):
             resp = self.client.get("/requests")
             self.assertEqual(resp.status_code, 200)
-            self.assertIn(b"Looking For Requests", resp.data)
+            self.assertIn(b"Looking For Board", resp.data)
 
 
 @unittest.skipUnless(os.environ.get("TEST_DATABASE_URL"), "TEST_DATABASE_URL is not set")
@@ -162,7 +162,7 @@ class FeaturePostgreSQLTests(unittest.TestCase):
         self.sign_in(1)
         with database.connect() as conn:
             offer_id = conn.execute("SELECT offer_id FROM price_offers WHERE product_id=? AND buyer_id=2", (p1,)).fetchone()[0]
-        resp = post_form(self.client, f"/offers/{offer_id}/accept")
+        resp = post_form(self.client, f"/offers/{offer_id}/respond", {"decision": "Accepted"})
         self.assertEqual(resp.status_code, 303)
 
         # Buyer 2 adds both p1 and p2 to cart, applies STUDENT10 (-10% of 4000 = 400 -> 3600)
@@ -230,3 +230,28 @@ class FeaturePostgreSQLTests(unittest.TestCase):
     def test_catalog_price_filter_and_sort(self):
         resp = self.client.get("/?min_price=2000&max_price=6000&sort=price_desc")
         self.assertEqual(resp.status_code, 200)
+
+    def test_cancel_pending_order_restores_product_availability(self):
+        p1 = self.create_listing(seller_index=1, name="Cancelable Lamp", price="2500.00")
+        self.sign_in(2)
+        post_form(self.client, f"/cart/toggle/{p1}")
+        self.client.get(f"/checkout/{p1}")
+        card_resp = self.client.post(
+            "/api/demo-card",
+            json={"buyer_id": 2, "holder_name": "Medetkhan Aruzhan", "number": "4242424242424242", "expiry": "12/30", "cvv": "123"},
+            headers={"X-CSRFToken": csrf_token_for(self.client)},
+        )
+        card_id = card_resp.json["card"]["card_id"]
+        post_form(self.client, "/cart/checkout", {
+            "pickup_location": "Library Entrance",
+            "card_id": card_id,
+            "reference": str(uuid.uuid4()),
+            "outcome": "approved",
+        })
+        with database.connect() as conn:
+            order_id = conn.execute("SELECT MAX(order_id) FROM orders WHERE buyer_id=2").fetchone()[0]
+        cancel_resp = post_form(self.client, f"/orders/{order_id}/cancel")
+        self.assertEqual(cancel_resp.status_code, 303)
+        with database.connect() as conn:
+            self.assertEqual(conn.execute("SELECT status FROM orders WHERE order_id=?", (order_id,)).fetchone()[0], "Cancelled")
+            self.assertEqual(conn.execute("SELECT status FROM products WHERE product_id=?", (p1,)).fetchone()[0], "Available")
