@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
 
+from backend.notifications import emit
+
 
 class OfferError(ValueError):
     def __init__(self, message: str, status: int = 400):
@@ -24,8 +26,9 @@ def make_offer(conn, *, product_id: int, buyer_id: int, raw_price: str, message:
     if len(clean_message) > 300:
         raise OfferError("Message must be 300 characters or fewer.")
 
+    # Serialize changes to the offers for this product, including updates to pending offers.
     product = conn.execute(
-        "SELECT product_id, seller_id, price, status FROM products WHERE product_id = ?",
+        "SELECT product_id, seller_id, price, status FROM products WHERE product_id = ? FOR UPDATE",
         (product_id,),
     ).fetchone()
     if not product:
@@ -63,7 +66,9 @@ def make_offer(conn, *, product_id: int, buyer_id: int, raw_price: str, message:
         """,
         (product_id, buyer_id, offered_price, clean_message),
     ).fetchone()
-    return int(row["offer_id"])
+    offer_id = int(row["offer_id"])
+    emit(conn, product["seller_id"], "offer_received", offer_id)
+    return offer_id
 
 
 def respond_to_offer(conn, *, offer_id: int, seller_id: int, decision: str) -> None:
@@ -74,37 +79,49 @@ def respond_to_offer(conn, *, offer_id: int, seller_id: int, decision: str) -> N
     if decision not in ("accept", "decline"):
         raise OfferError("Invalid offer decision.")
 
-    offer = conn.execute(
+    # Acquire the product lock before reading the offer status for a decision.
+    product = conn.execute(
         """
-        SELECT o.offer_id, o.product_id, o.status, p.seller_id, p.status AS product_status
+        SELECT o.product_id, p.seller_id, p.status AS product_status
         FROM price_offers o
         JOIN products p ON p.product_id = o.product_id
         WHERE o.offer_id = ?
-        FOR UPDATE
+        FOR UPDATE OF p
         """,
+        (offer_id,),
+    ).fetchone()
+    if not product:
+        raise OfferError("Offer not found.", 404)
+    if product["seller_id"] != seller_id:
+        raise OfferError("Only the seller can respond to this offer.", 403)
+    offer = conn.execute(
+        "SELECT status, buyer_id FROM price_offers WHERE offer_id = ?",
         (offer_id,),
     ).fetchone()
     if not offer:
         raise OfferError("Offer not found.", 404)
-    if offer["seller_id"] != seller_id:
-        raise OfferError("Only the seller can respond to this offer.", 403)
     if offer["status"] != "Pending":
         raise OfferError("This offer has already been processed.", 409)
 
     if decision == "accept":
-        if offer["product_status"] != "Available":
+        if product["product_status"] != "Available":
             raise OfferError("Listing is no longer available.", 409)
         conn.execute("UPDATE price_offers SET status = 'Accepted' WHERE offer_id = ?", (offer_id,))
-        conn.execute(
+        emit(conn, offer["buyer_id"], "offer_accepted", offer_id)
+        declined = conn.execute(
             """
             UPDATE price_offers
             SET status = 'Declined'
             WHERE product_id = ? AND offer_id <> ? AND status = 'Pending'
+            RETURNING offer_id, buyer_id
             """,
-            (offer["product_id"], offer_id),
-        )
+            (product["product_id"], offer_id),
+        ).fetchall()
+        for other_offer in declined:
+            emit(conn, other_offer["buyer_id"], "offer_declined", other_offer["offer_id"])
     else:
         conn.execute("UPDATE price_offers SET status = 'Declined' WHERE offer_id = ?", (offer_id,))
+        emit(conn, offer["buyer_id"], "offer_declined", offer_id)
 
 
 def accepted_price_for_buyer(conn, product_id: int, buyer_id: int | None) -> Decimal | None:

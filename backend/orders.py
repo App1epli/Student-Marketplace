@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 
 from backend.cards import current_month
 from backend.coupons import CouponError, calculate_discount, validate_coupon
+from backend.notifications import emit
 from backend.offers import accepted_price_for_buyer
 from backend.payments import CheckoutError, calculate_seller_amounts
 
@@ -135,9 +136,9 @@ def checkout_cart(
         """
         INSERT INTO orders (
             buyer_id, coupon_id, pickup_location, subtotal,
-            discount_amount, total_amount, status, payment_reference
+            discount_amount, total_amount, status, payment_reference, buyer_notifications_enabled
         )
-        VALUES (?, ?, ?, ?, ?, ?, 'Pending', ?)
+        VALUES (?, ?, ?, ?, ?, ?, 'Pending', ?, ?)
         RETURNING order_id
         """,
         (
@@ -148,6 +149,7 @@ def checkout_cart(
             discount_amount,
             total_amount,
             reference,
+            product_ids is None,
         ),
     ).fetchone()
     order_id = int(order["order_id"])
@@ -186,6 +188,8 @@ def checkout_cart(
         conn.execute("DELETE FROM product_bookings WHERE product_id = ?", (product_id,))
 
     conn.execute("DELETE FROM cart_items WHERE student_id = ?", (buyer_id,))
+    for seller_id in sorted({row["seller_id"] for row, _ in priced_items}):
+        emit(conn, seller_id, "order_placed", order_id)
     return order_id
 
 
@@ -275,41 +279,54 @@ def update_order_item_status(conn, *, order_item_id: int, seller_id: int, new_st
     if new_status not in ITEM_STATUSES:
         raise CheckoutError("Invalid order status.")
 
+    # Serialize item status changes and cancellation on the same order row.
     item = conn.execute(
-        "SELECT order_item_id, order_id, seller_id FROM order_items WHERE order_item_id = ? FOR UPDATE",
+        """
+        SELECT oi.order_id, oi.seller_id, o.buyer_id, o.status, o.buyer_notifications_enabled
+        FROM order_items oi
+        JOIN orders o ON o.order_id = oi.order_id
+        WHERE oi.order_item_id = ?
+        FOR UPDATE OF o
+        """,
         (order_item_id,),
     ).fetchone()
     if not item:
         raise CheckoutError("Order item not found.", 404)
     if item["seller_id"] != seller_id:
         raise CheckoutError("Only the seller can update this item's pickup status.", 403)
+    if item["status"] == "Cancelled":
+        raise CheckoutError("Cancelled orders cannot be updated.", 409)
+
+    order_id = item["order_id"]
+    previous = conn.execute(
+        "SELECT order_item_id, item_status FROM order_items WHERE order_id = ?",
+        (order_id,),
+    ).fetchall()
+    pickup_statuses = ("Ready for Pickup", "Completed")
+    was_ready = all(row["item_status"] in pickup_statuses for row in previous)
+    statuses = [new_status if row["order_item_id"] == order_item_id else row["item_status"] for row in previous]
+    if all(s == "Completed" for s in statuses):
+        order_status = "Completed"
+    elif any(s in pickup_statuses for s in statuses):
+        order_status = "Ready for Pickup"
+    else:
+        order_status = "Pending"
 
     conn.execute(
         "UPDATE order_items SET item_status = ? WHERE order_item_id = ?",
         (new_status, order_item_id),
     )
-
-    statuses = [
-        r[0]
-        for r in conn.execute(
-            "SELECT item_status FROM order_items WHERE order_id = ?",
-            (item["order_id"],),
-        ).fetchall()
-    ]
-    if all(s == "Completed" for s in statuses):
-        order_status = "Completed"
-    elif any(s in ("Ready for Pickup", "Completed") for s in statuses):
-        order_status = "Ready for Pickup"
-    else:
-        order_status = "Pending"
-
-    conn.execute("UPDATE orders SET status = ? WHERE order_id = ?", (order_status, item["order_id"]))
+    conn.execute("UPDATE orders SET status = ? WHERE order_id = ?", (order_status, order_id))
+    if item["buyer_notifications_enabled"] and not was_ready and order_status == "Ready for Pickup" and all(
+        status in pickup_statuses for status in statuses
+    ):
+        emit(conn, item["buyer_id"], "order_ready", order_id)
 
 
 def cancel_order(conn, *, order_id: int, buyer_id: int) -> None:
     """Cancel a pending order, restoring its items back to Available."""
     order = conn.execute(
-        "SELECT order_id, buyer_id, status FROM orders WHERE order_id = ? FOR UPDATE",
+        "SELECT buyer_id, status, buyer_notifications_enabled FROM orders WHERE order_id = ? FOR UPDATE",
         (order_id,),
     ).fetchone()
     if not order:
@@ -320,7 +337,7 @@ def cancel_order(conn, *, order_id: int, buyer_id: int) -> None:
         raise CheckoutError("Only pending orders can be cancelled.", 409)
 
     items = conn.execute(
-        "SELECT product_id FROM order_items WHERE order_id = ? AND item_status <> 'Cancelled'",
+        "SELECT product_id, seller_id FROM order_items WHERE order_id = ? AND item_status <> 'Cancelled'",
         (order_id,),
     ).fetchall()
     product_ids = [int(r["product_id"]) for r in items]
@@ -338,3 +355,8 @@ def cancel_order(conn, *, order_id: int, buyer_id: int) -> None:
             f"UPDATE products SET status = 'Available' WHERE product_id IN ({placeholders})",
             tuple(product_ids),
         )
+    recipients = {item["seller_id"] for item in items}
+    if order["buyer_notifications_enabled"]:
+        recipients.add(buyer_id)
+    for student_id in sorted(recipients):
+        emit(conn, student_id, "order_cancelled", order_id)
