@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import os
+import threading
 from pathlib import Path
 
 try:
     import psycopg2
     from psycopg2.extras import DictCursor
+    from psycopg2.pool import ThreadedConnectionPool
 except ImportError:  # A clear startup message is shown if requirements are missing.
     psycopg2 = None
     DictCursor = None
+    ThreadedConnectionPool = None
 
 
 BASE_DIR = Path(__file__).resolve().parents[1]
@@ -122,10 +125,40 @@ EXTRA_PRODUCTS = [
 ]
 
 
+_POOLS: dict[tuple[int, str], object] = {}
+_POOLS_LOCK = threading.Lock()
+
+
+def _get_pool(target: str):
+    if ThreadedConnectionPool is None:
+        return None
+    key = (os.getpid(), target)
+    pool = _POOLS.get(key)
+    if pool is None:
+        with _POOLS_LOCK:
+            pool = _POOLS.get(key)
+            if pool is None:
+                pool = ThreadedConnectionPool(1, 4, target, connect_timeout=15)
+                _POOLS[key] = pool
+    return pool
+
+
+def close_pools() -> None:
+    """Close all pooled connections (useful in tests/shutdown)."""
+    with _POOLS_LOCK:
+        for pool in _POOLS.values():
+            try:
+                pool.closeall()
+            except Exception:
+                pass
+        _POOLS.clear()
+
+
 class DatabaseConnection:
     """Execute the small set of parameterized statements used by the app."""
-    def __init__(self, raw):
+    def __init__(self, raw, pool=None):
         self.raw = raw
+        self._pool = pool
 
     def execute(self, statement: str, params=()):
         statement = statement.replace("?", "%s")
@@ -149,7 +182,19 @@ class DatabaseConnection:
 
     def commit(self): self.raw.commit()
     def rollback(self): self.raw.rollback()
-    def close(self): self.raw.close()
+    def close(self):
+        if self._pool is not None:
+            try:
+                if not self.raw.closed and self.raw.get_transaction_status() != psycopg2.extensions.TRANSACTION_STATUS_IDLE:
+                    self.raw.rollback()
+            except Exception:
+                pass
+            try:
+                self._pool.putconn(self.raw, close=bool(self.raw.closed))
+                return
+            except Exception:
+                pass
+        self.raw.close()
 
     def __enter__(self):
         return self
@@ -179,6 +224,13 @@ def connect(url: str | None = None) -> DatabaseConnection:
                 or settings.get("hostaddr", "127.0.0.1") not in ("127.0.0.1", "::1")):
             raise RuntimeError("Demo rewards require an isolated local loyalty database.")
     try:
+        if url is None and not demo and not os.environ.get("TEST_DATABASE_URL") and ThreadedConnectionPool is not None:
+            pool = _get_pool(target)
+            raw = pool.getconn()
+            if raw.closed:
+                pool.putconn(raw, close=True)
+                raw = pool.getconn()
+            return DatabaseConnection(raw, pool=pool)
         raw = psycopg2.connect(target, connect_timeout=15)
     except psycopg2.OperationalError as exc:
         raise RuntimeError(

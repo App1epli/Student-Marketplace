@@ -1,0 +1,97 @@
+{% extends 'base.html' %}
+{% from 'icons.html' import icon %}
+{% block content %}
+<section class="offers-page" style="display: grid; gap: 20px;">
+  <div class="panel-heading catalog-heading">
+    <h1>{{ _('Price Offers') }}</h1>
+    <span class="listing-count">{{ incoming|length + outgoing|length }}</span>
+  </div>
+
+  <div class="panel" style="display: grid; gap: 12px;">
+    <h2>{{ _('Incoming offers (as seller)') }}</h2>
+    {% if incoming %}
+    <div style="overflow-x: auto;">
+      <table style="width: 100%; border-collapse: collapse;">
+        <thead>
+          <tr>
+            <th style="text-align: left; padding: 8px;">{{ _('Item') }}</th>
+            <th style="text-align: left; padding: 8px;">{{ _('Buyer') }}</th>
+            <th style="text-align: left; padding: 8px;">{{ _('Listed') }}</th>
+            <th style="text-align: left; padding: 8px;">{{ _('Offer') }}</th>
+            <th style="text-align: left; padding: 8px;">{{ _('Message') }}</th>
+            <th style="text-align: left; padding: 8px;">{{ _('Action') }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for off in incoming %}
+          <tr style="border-top: 1px solid var(--border, #eee);">
+            <td style="padding: 8px;"><a href="{{ url_for('item_detail', product_id=off.product_id) }}">{{ off.product_name }}</a></td>
+            <td style="padding: 8px;">{{ off.buyer_name }}</td>
+            <td style="padding: 8px;">{{ off.listed_price|money }}</td>
+            <td style="padding: 8px;"><strong>{{ off.offered_price|money }}</strong></td>
+            <td style="padding: 8px;">{{ off.message or '—' }}</td>
+            <td style="padding: 8px;">
+              {% if off.status == 'Pending' %}
+              <form method="post" action="{{ url_for('respond_offer', offer_id=off.offer_id) }}" style="display: flex; gap: 6px;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" name="decision" value="Accepted" class="button small">{{ _('Accept') }}</button>
+                <button type="submit" name="decision" value="Declined" class="secondary small">{{ _('Decline') }}</button>
+              </form>
+              {% else %}
+              <span class="badge">{{ _(off.status) }}</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="subtle">{{ _('No incoming price offers yet.') }}</p>
+    {% endif %}
+  </div>
+
+  <div class="panel" style="display: grid; gap: 12px;">
+    <h2>{{ _('My outgoing offers (as buyer)') }}</h2>
+    {% if outgoing %}
+    <div style="overflow-x: auto;">
+      <table style="width: 100%; border-collapse: collapse;">
+        <thead>
+          <tr>
+            <th style="text-align: left; padding: 8px;">{{ _('Item') }}</th>
+            <th style="text-align: left; padding: 8px;">{{ _('Seller') }}</th>
+            <th style="text-align: left; padding: 8px;">{{ _('Listed') }}</th>
+            <th style="text-align: left; padding: 8px;">{{ _('My offer') }}</th>
+            <th style="text-align: left; padding: 8px;">{{ _('Status') }}</th>
+            <th style="text-align: left; padding: 8px;">{{ _('Next') }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for off in outgoing %}
+          <tr style="border-top: 1px solid var(--border, #eee);">
+            <td style="padding: 8px;"><a href="{{ url_for('item_detail', product_id=off.product_id) }}">{{ off.product_name }}</a></td>
+            <td style="padding: 8px;">{{ off.seller_name }}</td>
+            <td style="padding: 8px;">{{ off.listed_price|money }}</td>
+            <td style="padding: 8px;"><strong>{{ off.offered_price|money }}</strong></td>
+            <td style="padding: 8px;"><span class="badge">{{ _(off.status) }}</span></td>
+            <td style="padding: 8px; display: flex; gap: 6px; flex-wrap: wrap;">
+              {% if off.status == 'Accepted' and off.product_status == 'Available' %}
+              <a class="button small" href="{{ url_for('checkout', product_id=off.product_id) }}">{{ _('Buy at offer price') }} →</a>
+              {% endif %}
+              <form method="post" action="{{ url_for('messenger.start') }}" style="display: inline;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="product_id" value="{{ off.product_id }}">
+                <button type="submit" class="secondary small">{{ icon('message-square') }} {{ _('Chat') }}</button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="subtle">{{ _('You have not sent any price offers yet. Open any item and click "Make a price offer".') }}</p>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

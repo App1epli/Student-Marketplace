@@ -109,7 +109,19 @@ def get_cart_details(student_id: int | None) -> tuple[list[dict], Decimal]:
         """
         rows = conn.execute(query, tuple(product_ids)).fetchall()
 
-    items = [dict(r) for r in rows]
+    items = []
+    from backend.offers import accepted_price_for_buyer
+    with database.connect() as conn:
+        for r in rows:
+            item = dict(r)
+            item["original_price"] = item["price"]
+            item["offer_applied"] = False
+            if student_id and item["status"] == "Available":
+                agreed = accepted_price_for_buyer(conn, item["product_id"], student_id)
+                if agreed is not None and agreed != item["price"]:
+                    item["price"] = agreed
+                    item["offer_applied"] = True
+            items.append(item)
     total_price = sum((item["price"] for item in items if item["status"] == "Available"), Decimal("0.00"))
     return items, total_price
 
