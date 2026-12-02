@@ -89,11 +89,14 @@ def count_label(kind, count):
                  "rating": ("оценка", "оценки", "оценок"),
                  "conversation": ("диалог", "диалога", "диалогов"),
                  "message": ("сообщение", "сообщения", "сообщений"),
-                 "photo": ("фото", "фото", "фото")}
+                 "photo": ("фото", "фото", "фото"),
+                 "order": ("заказ", "заказа", "заказов"),
+                 "request": ("запрос", "запроса", "запросов")}
         noun = nouns[kind][form]
     elif language == "kk":
         noun = {"listing": "хабарландыру", "purchase": "сатып алу", "rating": "баға",
-                "conversation": "чат", "message": "хабарлама", "photo": "фото"}[kind]
+                "conversation": "чат", "message": "хабарлама", "photo": "фото",
+                "order": "тапсырыс", "request": "сұраныс"}[kind]
     else:
         noun = kind + ("s" if count != 1 else "")
     return f"{count} {noun}"

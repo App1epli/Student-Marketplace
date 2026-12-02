@@ -1,9 +1,199 @@
 {% extends 'base.html' %}
 {% from 'icons.html' import icon %}
 {% block content %}
-<section class="cart-page"><div class="panel-heading catalog-heading"><h1>{{ _('Cart') }}</h1><span class="listing-count">{{ count_label('listing', items|length) }}</span></div>
-{% if items %}<div class="cart-layout"><div class="cart-items">{% for item in items %}<article class="cart-item-card"><a class="cart-item-image" href="{{ url_for('item_detail', product_id=item.product_id) }}">{% if item.photo_id %}<img src="{{ url_for('product_photo', photo_id=item.photo_id) }}" alt="{{ item.product_name }}">{% elif sample_image(item.product_name, item.category_name) %}<img src="{{ sample_image(item.product_name, item.category_name) }}" alt="{{ _('Sample photo: {item}', item=item.product_name) }}">{% endif %}</a><div class="cart-item-copy"><h2><a href="{{ url_for('item_detail', product_id=item.product_id) }}">{{ item.product_name }}</a></h2><p class="subtle">{{ item.seller }} · {{ _(item.item_condition) }}</p><div class="price">{{ item.price|money }}</div><div class="management-actions">{% if item.status == 'Available' %}<a class="button small" href="{{ url_for('checkout', product_id=item.product_id) }}">{{ _('Buy now') }} →</a>{% else %}<span class="badge">{{ _(item.status) }}</span>{% endif %}<form method="post" action="{{ url_for('cart_remove', product_id=item.product_id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit" class="text-button" aria-label="{{ _('Remove from cart') }}">{{ _('Remove') }}</button></form></div></div></article>{% endfor %}</div>
-<aside class="panel cart-summary-panel"><h2>{{ _('Order summary') }}</h2>{% if reward_summary %}<p class="reward-product-hint"><a href="{{ url_for('loyalty.dashboard') }}">{{ _('{points} reward points', points=reward_summary.available) }}</a><br>{{ _('Apply points at each item checkout. Eligibility and limits are checked by the server.') }}</p>{% endif %}<div class="summary-total"><span>{{ _('Total') }}</span><strong>{{ total_price|money }}</strong></div><p class="hint">{{ _('Items in your student cart can be purchased with campus demo checkout.') }}</p>{% set first_available = items|selectattr('status', 'equalto', 'Available')|first %}{% if first_available %}<a class="button" href="{{ url_for('checkout', product_id=first_available.product_id) }}">{{ _('Proceed to checkout') }} →</a>{% endif %}</aside></div>
-{% else %}<div class="empty"><div class="empty-icon">{{ icon('shopping-cart') }}</div><h2>{{ _('Your cart is empty') }}</h2><p>{{ _('Add textbooks, electronics, and dorm essentials from the marketplace.') }}</p><a class="button" href="/">{{ _('Explore catalog') }}</a></div>{% endif %}
+<section class="cart-page">
+  <div class="panel-heading catalog-heading">
+    <h1>{{ _('Cart') }}</h1>
+    <span class="listing-count">{{ count_label('listing', items|length) }}</span>
+  </div>
+  {% if items %}
+  <div class="cart-layout">
+    <div class="cart-items">
+      {% for item in items %}
+      <article class="cart-item-card">
+        <a class="cart-item-image" href="{{ url_for('item_detail', product_id=item.product_id) }}">
+          {% if item.photo_id %}
+          <img src="{{ url_for('product_photo', photo_id=item.photo_id) }}" alt="{{ item.product_name }}">
+          {% elif sample_image(item.product_name, item.category_name) %}
+          <img src="{{ sample_image(item.product_name, item.category_name) }}" alt="{{ _('Sample photo: {item}', item=item.product_name) }}">
+          {% endif %}
+        </a>
+        <div class="cart-item-copy">
+          <h2><a href="{{ url_for('item_detail', product_id=item.product_id) }}">{{ item.product_name }}</a></h2>
+          <p class="subtle">{{ item.seller }} · {{ _(item.item_condition) }}</p>
+          <div class="price">
+            {% if item.offer_applied %}
+            <s class="subtle" style="font-size: 0.9rem; margin-right: 6px;">{{ item.original_price|money }}</s>
+            {{ item.price|money }}
+            <span class="badge">{{ _('Offer price') }}</span>
+            {% else %}
+            {{ item.price|money }}
+            {% endif %}
+          </div>
+          <div class="management-actions">
+            {% if item.status == 'Available' %}
+            <a class="button small secondary" href="{{ url_for('checkout', product_id=item.product_id) }}">{{ _('Buy now') }} →</a>
+            {% else %}
+            <span class="badge">{{ _(item.status) }}</span>
+            {% endif %}
+            <form method="post" action="{{ url_for('cart_remove', product_id=item.product_id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="text-button" aria-label="{{ _('Remove from cart') }}">{{ _('Remove') }}</button>
+            </form>
+          </div>
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+
+    <aside class="panel cart-summary-panel" style="display: grid; gap: 14px;">
+      <h2>{{ _('Order summary') }}</h2>
+      {% if reward_summary %}
+      <p class="reward-product-hint">
+        <a href="{{ url_for('loyalty.dashboard') }}">{{ _('{points} reward points', points=reward_summary.available) }}</a><br>
+        {{ _('Apply points at single-item checkout or use a promo code below for multi-item cart checkout.') }}
+      </p>
+      {% endif %}
+
+      <div style="display: grid; gap: 6px;">
+        <div class="summary-total"><span>{{ _('Subtotal') }}</span><strong>{{ total_price|money }}</strong></div>
+        {% if coupon_discount > 0 %}
+        <div class="summary-total" style="color: var(--accent, #542644);">
+          <span>{{ _('Discount') }} ({{ applied_coupon }})</span>
+          <strong>-{{ coupon_discount|money }}</strong>
+        </div>
+        {% endif %}
+        <div class="summary-total" style="border-top: 1px solid var(--border, #e5dfe3); padding-top: 8px; font-size: 1.15rem;">
+          <span>{{ _('Total') }}</span>
+          <strong>{{ final_total|money }}</strong>
+        </div>
+      </div>
+
+      {% if total_price > 0 %}
+      <form method="post" action="{{ url_for('cart_coupon') }}" style="display: flex; gap: 8px; flex-wrap: wrap;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="text" name="coupon_code" placeholder="{{ _('Promo code (e.g. STUDENT10)') }}" value="{{ applied_coupon }}" style="flex: 1; min-width: 140px;">
+        {% if applied_coupon %}
+        <button type="submit" name="action" value="remove" class="secondary">{{ _('Clear') }}</button>
+        {% endif %}
+        <button type="submit" name="action" value="apply" class="secondary">{{ _('Apply') }}</button>
+      </form>
+      <div class="hint" style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
+        <span>{{ _('Try:') }}</span>
+        {% for code in available_coupons %}
+        <button type="button" class="tag coupon-chip" data-code="{{ code }}" style="cursor: pointer; border: 1px solid var(--border, #d8cfd5);">{{ code }}</button>
+        {% endfor %}
+      </div>
+      {% if coupon_error %}<p class="hint" style="color: #b91c1c;">{{ _(coupon_error) }}</p>{% endif %}
+
+      {% if not current_user and buyers %}
+      <form method="get" action="{{ url_for('cart_view') }}" style="display: grid; gap: 6px;">
+        <label>{{ _('Demo buyer account') }}
+          <select name="buyer_id" onchange="this.form.submit()">
+            {% for b in buyers %}
+            <option value="{{ b.student_id }}" {% if b.student_id == active_buyer_id %}selected{% endif %}>{{ b.full_name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+      </form>
+      {% endif %}
+
+      <div class="panel" style="padding: 12px; display: grid; gap: 8px;">
+        {% if card %}
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+          <span>{{ _('Demo Card') }} ···· {{ card.last4 }} ({{ '%02d'|format(card.expiry_month) }}/{{ card.expiry_year }})</span>
+          <span class="badge">{{ _('Ready') }}</span>
+        </div>
+        {% else %}
+        <p class="hint">{{ _('Attach a demo card in one click to complete cart checkout:') }}</p>
+        <div style="display: grid; gap: 6px;" id="quick-card-box">
+          <input type="text" id="qc-holder" placeholder="{{ _('Cardholder name') }}" value="{{ current_user.full_name if current_user else 'Campus Student' }}">
+          <input type="text" id="qc-number" value="4242 4242 4242 4242" placeholder="4242 4242 4242 4242">
+          <div style="display: flex; gap: 6px;">
+            <input type="number" id="qc-month" value="12" min="1" max="12" style="width: 70px;">
+            <input type="number" id="qc-year" value="2028" min="2026" max="2035" style="width: 90px;">
+            <button type="button" id="qc-submit" class="secondary" style="flex: 1;">{{ _('Attach card') }}</button>
+          </div>
+          <p id="qc-status" class="hint"></p>
+        </div>
+        {% endif %}
+      </div>
+
+      <form method="post" action="{{ url_for('cart_checkout') }}" style="display: grid; gap: 10px;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="reference" value="{{ checkout_reference }}">
+        <input type="hidden" name="coupon_code" value="{{ applied_coupon }}">
+        {% if not current_user and active_buyer_id %}
+        <input type="hidden" name="buyer_id" value="{{ active_buyer_id }}">
+        {% endif %}
+        <input type="hidden" name="card_id" id="checkout-card-id" value="{{ card.card_id if card else '' }}">
+        <label>{{ _('Campus pickup location') }}
+          <select name="pickup_location" required>
+            {% for loc in pickup_locations %}
+            <option value="{{ loc }}">{{ _(loc) }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>{{ _('Demo payment result') }}
+          <select name="outcome">
+            <option value="approved">{{ _('Approved (complete order)') }}</option>
+            <option value="declined">{{ _('Declined (test error)') }}</option>
+          </select>
+        </label>
+        <button type="submit" class="button" {% if not card %}id="cart-checkout-btn"{% endif %}>
+          {{ _('Checkout all items') }} ({{ final_total|money }}) {{ icon('arrow-right') }}
+        </button>
+      </form>
+      {% endif %}
+    </aside>
+  </div>
+  {% else %}
+  <div class="empty">
+    <div class="empty-icon">{{ icon('shopping-cart') }}</div>
+    <h2>{{ _('Your cart is empty') }}</h2>
+    <p>{{ _('Add textbooks, electronics, and dorm essentials from the marketplace.') }}</p>
+    <a class="button" href="/">{{ _('Explore catalog') }}</a>
+  </div>
+  {% endif %}
 </section>
+<script>
+document.querySelectorAll('.coupon-chip').forEach(function(btn) {
+  btn.addEventListener('click', function() {
+    var input = document.querySelector('input[name="coupon_code"]');
+    if (input) { input.value = btn.dataset.code; input.focus(); }
+  });
+});
+var qcBtn = document.getElementById('qc-submit');
+if (qcBtn) {
+  qcBtn.addEventListener('click', async function() {
+    var csrf = document.querySelector('meta[name="csrf-token"]').content;
+    var buyerInput = document.querySelector('input[name="buyer_id"]');
+    var statusEl = document.getElementById('qc-status');
+    qcBtn.disabled = true;
+    try {
+      var res = await fetch('/api/demo-card', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf },
+        body: JSON.stringify({
+          buyer_id: buyerInput ? buyerInput.value : '',
+          holder_name: document.getElementById('qc-holder').value,
+          number: document.getElementById('qc-number').value,
+          expiry_month: document.getElementById('qc-month').value,
+          expiry_year: document.getElementById('qc-year').value
+        })
+      });
+      var data = await res.json();
+      if (!res.ok) {
+        statusEl.textContent = data.error || 'Could not attach card';
+        qcBtn.disabled = false;
+        return;
+      }
+      window.location.reload();
+    } catch (e) {
+      statusEl.textContent = 'Network error';
+      qcBtn.disabled = false;
+    }
+  });
+}
+</script>
 {% endblock %}

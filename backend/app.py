@@ -6,15 +6,17 @@ import os
 import hashlib
 import re
 import secrets
+import threading
+import time as _time
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 import json
 from uuid import uuid4
 
-from flask import Flask, Response, g, redirect, render_template, request, send_from_directory, url_for
+from flask import Flask, Response, g, redirect, render_template, request, send_from_directory, session, url_for
 from flask_wtf.csrf import CSRFProtect
 
-from backend import admin, auth, bookings, cart, i18n, loyalty, messaging, messenger, moderation, profiles, rbac
+from backend import admin, auth, bookings, cart, catalog_filters, coupons, i18n, loyalty, messaging, messenger, moderation, offers, orders, profiles, rbac, requests_board
 from backend.loyalty_rules import LoyaltyError, quote as reward_quote
 from backend.database import connect, initialize_database, migrate_database, psycopg2
 from backend.payments import COMMISSION_RATE, CheckoutError, complete_purchase, demo_buyer_id
@@ -58,12 +60,72 @@ def inject_catalog_images():
 
 CONDITIONS = ("New", "Like New", "Good", "Fair")
 STATUSES = ("Available", "Sold", "Removed", "All")
+SORT_OPTIONS = (
+    ("default", "Recommended"),
+    ("newest", "Newest first"),
+    ("price_asc", "Price: Low to High"),
+    ("price_desc", "Price: High to Low"),
+)
+
+_CACHE_TTL = 60.0
+_CACHE: dict[str, tuple[float, object]] = {}
+_CACHE_LOCK = threading.Lock()
+
+
+def _cache_get(key: str):
+    if app.testing or os.environ.get("TEST_DATABASE_URL"):
+        return None
+    entry = _CACHE.get(key)
+    if entry and (_time.monotonic() - entry[0]) < _CACHE_TTL:
+        return entry[1]
+    return None
+
+
+def _cache_set(key: str, value, ttl: float | None = None):
+    if app.testing or os.environ.get("TEST_DATABASE_URL"):
+        return value
+    ts = _time.monotonic() if ttl is None else _time.monotonic() - (_CACHE_TTL - ttl)
+    with _CACHE_LOCK:
+        _CACHE[key] = (ts, value)
+    return value
+
+
+def _cache_invalidate(*keys: str) -> None:
+    with _CACHE_LOCK:
+        if not keys:
+            _CACHE.clear()
+        else:
+            for k in keys:
+                _CACHE.pop(k, None)
 
 
 @app.context_processor
 def inject_cart():
     user = auth.current_student()
-    return {"cart_count": cart.get_cart_count(user["student_id"] if user else None)}
+    if not user:
+        return {
+            "cart_count": cart.get_cart_count(None),
+            "pending_offers_count": 0,
+        }
+    sid = user["student_id"]
+    try:
+        with connect() as conn:
+            row = conn.execute(
+                """
+                SELECT
+                    (SELECT COUNT(*) FROM cart_items WHERE student_id = ?) AS cart_count,
+                    (SELECT COUNT(*) FROM price_offers po
+                     JOIN products p ON p.product_id = po.product_id
+                     WHERE p.seller_id = ? AND po.status = 'Pending') AS pending_offers
+                """,
+                (sid, sid),
+            ).fetchone()
+            return {
+                "cart_count": int(row["cart_count"]) if row else 0,
+                "pending_offers_count": int(row["pending_offers"]) if row else 0,
+            }
+    except Exception:
+        return {"cart_count": 0, "pending_offers_count": 0}
 
 PROMOTION_PLANS = {
     1: Decimal("200.00"),
@@ -144,7 +206,8 @@ def catalog():
         category = str(category_id)
     except ValueError:
         category = ""
-    clauses, args = [], []
+    filters = catalog_filters.parse(request.args)
+    clauses, args = filters.sql()
     if mine:
         clauses.append("p.seller_id = ?")
         args.append(user["student_id"])
@@ -160,68 +223,139 @@ def catalog():
     if category:
         clauses.append("p.category_id = ?")
         args.append(int(category))
-    search_clauses, search_args, order_by_sql, order_args = build_catalog_search(raw_search)
+    search_clauses, search_args, order_by_sql, order_args = build_catalog_search(
+        raw_search,
+        sort=filters.sort,
+        fallback_order_by=filters.order_by,
+    )
     clauses.extend(search_clauses)
     args.extend(search_args)
+    order_clause = "ORDER BY " + order_by_sql
     where = " WHERE " + " AND ".join(clauses) if clauses else ""
-    with connect() as conn:
-        categories = conn.execute("SELECT category_id, category_name FROM categories WHERE is_active ORDER BY category_name").fetchall()
-        people = conn.execute("SELECT student_id, full_name FROM students ORDER BY full_name").fetchall()
-        rows = conn.execute(f"""SELECT p.product_id, p.product_name, p.description, p.price,
-            p.item_condition, p.status, c.category_name, s.full_name AS seller, s.student_id AS seller_id,
-            (SELECT photo_id FROM product_photos ph WHERE ph.product_id=p.product_id ORDER BY position LIMIT 1) AS photo_id,
-            EXISTS (SELECT 1 FROM liked_products WHERE product_id=p.product_id AND student_id=?) AS liked,
-            (SELECT student_id FROM product_bookings WHERE product_id=p.product_id AND expires_at>CURRENT_TIMESTAMP) AS booked_by,
-            (SELECT expires_at FROM product_bookings WHERE product_id=p.product_id AND expires_at>CURRENT_TIMESTAMP) AS booking_expires,
 
-            (SELECT ROUND(AVG(stars),1) FROM product_ratings WHERE product_id=p.product_id) AS product_rating,
-            (SELECT COUNT(*) FROM product_ratings WHERE product_id=p.product_id) AS product_rating_count,
-            (SELECT stars FROM product_ratings WHERE product_id=p.product_id AND student_id=?) AS my_stars,
-            sr.rating AS rating,
-            COALESCE(sr.review_count, 0) AS review_count
-            FROM products p
-            JOIN categories c ON c.category_id=p.category_id
-            JOIN students s ON s.student_id=p.seller_id
-            LEFT JOIN (
-                SELECT pr.seller_id,
-                       ROUND(AVG(rv.stars), 1) AS rating,
-                       COUNT(*) AS review_count
-                FROM seller_reviews rv
-                JOIN purchases pu ON pu.purchase_id=rv.purchase_id
-                JOIN products pr ON pr.product_id=pu.product_id
-                WHERE {profiles.completed_sql(product='pr')}
-                GROUP BY pr.seller_id
-            ) sr ON sr.seller_id=s.student_id""" + where +
-            " ORDER BY " + order_by_sql, [user["student_id"] if user else None]*2 + args + order_args).fetchall()
-        counts = {row["status"]: row["n"] for row in conn.execute("SELECT status, COUNT(*) AS n FROM products GROUP BY status")}
+    is_default_guest_view = (
+        not user and not mine and not liked and not booked and not raw_search.strip()
+        and status == "Available" and not category
+        and not filters.query() and not filters.errors
+    )
+    if is_default_guest_view:
+        cached_rows = _cache_get("catalog_default")
+        categories = _cache_get("categories")
+        people = _cache_get("people")
+        counts = _cache_get("counts")
+        hot_offers = _cache_get("hot_offers")
+    else:
+        cached_rows = None
+        categories = _cache_get("categories")
+        people = _cache_get("people")
+        counts = _cache_get("counts")
+        hot_offers = _cache_get("hot_offers")
 
-        hot_offers = conn.execute(
-            """
-            SELECT DISTINCT
-                p.product_id,
-                p.product_name,
-                p.price,
-                c.category_name,
-                (SELECT photo_id FROM product_photos ph WHERE ph.product_id=p.product_id ORDER BY position LIMIT 1) AS photo_id
-            FROM products p
-            JOIN categories c ON c.category_id=p.category_id
-            JOIN listing_promotions lp
-                ON lp.product_id = p.product_id
-            WHERE p.status = 'Available'
-              AND lp.starts_at <= CURRENT_TIMESTAMP
-              AND lp.expires_at > CURRENT_TIMESTAMP
-            ORDER BY p.product_id DESC
-            LIMIT 6
-            """
-        ).fetchall()
+    if any(x is None for x in (categories, people, counts, hot_offers)) or cached_rows is None:
+        with connect() as conn:
+            if categories is None:
+                categories = _cache_set("categories", [dict(r) for r in conn.execute("SELECT category_id, category_name FROM categories WHERE is_active ORDER BY category_name").fetchall()])
+            if people is None:
+                people = _cache_set("people", [dict(r) for r in conn.execute("SELECT student_id, full_name FROM students ORDER BY full_name").fetchall()])
+            if cached_rows is None:
+                uid = user["student_id"] if user else None
+                rows = [dict(r) for r in conn.execute(f"""SELECT p.product_id, p.product_name, p.description, p.price,
+                    p.item_condition, p.status, c.category_name, s.full_name AS seller, s.student_id AS seller_id,
+                    ph.photo_id,
+                    (lp.product_id IS NOT NULL) AS liked,
+                    pb.student_id AS booked_by,
+                    pb.expires_at AS booking_expires,
+                    prat.product_rating,
+                    COALESCE(prat.product_rating_count, 0) AS product_rating_count,
+                    myr.stars AS my_stars,
+                    sr.rating AS rating,
+                    COALESCE(sr.review_count, 0) AS review_count
+                    FROM products p
+                    JOIN categories c ON c.category_id=p.category_id
+                    JOIN students s ON s.student_id=p.seller_id
+                    LEFT JOIN LATERAL (
+                        SELECT photo_id FROM product_photos
+                        WHERE product_id=p.product_id ORDER BY position, photo_id LIMIT 1
+                    ) ph ON TRUE
+                    LEFT JOIN liked_products lp ON lp.product_id=p.product_id AND lp.student_id=?
+                    LEFT JOIN LATERAL (
+                        SELECT student_id, expires_at FROM product_bookings
+                        WHERE product_id=p.product_id AND expires_at>CURRENT_TIMESTAMP LIMIT 1
+                    ) pb ON TRUE
+                    LEFT JOIN (
+                        SELECT product_id, ROUND(AVG(stars),1) AS product_rating, COUNT(*) AS product_rating_count
+                        FROM product_ratings GROUP BY product_id
+                    ) prat ON prat.product_id=p.product_id
+                    LEFT JOIN product_ratings myr ON myr.product_id=p.product_id AND myr.student_id=?
+                    LEFT JOIN (
+                        SELECT pr.seller_id,
+                               ROUND(AVG(rv.stars), 1) AS rating,
+                               COUNT(*) AS review_count
+                        FROM seller_reviews rv
+                        JOIN purchases pu ON pu.purchase_id=rv.purchase_id
+                        JOIN products pr ON pr.product_id=pu.product_id
+                        WHERE {profiles.completed_sql(product='pr')}
+                        GROUP BY pr.seller_id
+                    ) sr ON sr.seller_id=s.student_id""" + where + " " + order_clause, [uid, uid] + args + order_args).fetchall()]
+                if is_default_guest_view:
+                    _cache_set("catalog_default", rows, ttl=20.0)
+            else:
+                rows = cached_rows
+            if counts is None:
+                counts = _cache_set("counts", {row["status"]: row["n"] for row in conn.execute("SELECT status, COUNT(*) AS n FROM products GROUP BY status")})
+            if hot_offers is None:
+                hot_offers = _cache_set("hot_offers", [dict(r) for r in conn.execute(
+                    """
+                    SELECT DISTINCT
+                        p.product_id,
+                        p.product_name,
+                        p.price,
+                        c.category_name,
+                        ph.photo_id
+                    FROM products p
+                    JOIN categories c ON c.category_id=p.category_id
+                    JOIN listing_promotions lp ON lp.product_id = p.product_id
+                    LEFT JOIN LATERAL (
+                        SELECT photo_id FROM product_photos WHERE product_id=p.product_id ORDER BY position, photo_id LIMIT 1
+                    ) ph ON TRUE
+                    WHERE p.status = 'Available'
+                      AND lp.starts_at <= CURRENT_TIMESTAMP
+                      AND lp.expires_at > CURRENT_TIMESTAMP
+                    ORDER BY p.product_id DESC
+                    LIMIT 6
+                    """
+                ).fetchall()])
+    else:
+        rows = cached_rows
 
+    scope = request.args.get('scope') if mine or liked or booked else None
+    query = dict(q=search, status=status, scope=scope, category=category, **filters.query())
+    default_status = 'All' if liked else 'Available'
+    chips = []
+    def add_chip(key, label, value, default=''):
+        removed = dict(query); removed[key] = default
+        chips.append(dict(label=label,value=value,translate_value=key in ('category','condition','status','sort'),url=url_for('catalog',**removed)+'#catalog'))
+    if search: add_chip('q','Search',search)
+    if category:
+        selected_category = next((c['category_name'] for c in categories if str(c['category_id'])==category),category)
+        add_chip('category','Category',selected_category)
+    if filters.minimum is not None: add_chip('min_price','Minimum price',money(filters.minimum))
+    if filters.maximum is not None: add_chip('max_price','Maximum price',money(filters.maximum))
+    if filters.condition in CONDITIONS: add_chip('condition','Condition',filters.condition)
+    if status != default_status: add_chip('status','Listing status','All listings' if status=='All' else status,default_status)
+    if filters.sort in catalog_filters.ORDER_BY and filters.sort != 'price_asc':
+        add_chip('sort','Sort by',dict(catalog_filters.SORT_OPTIONS)[filters.sort],'price_asc')
+    reset_url = url_for('catalog',scope=scope)+'#catalog'
+    filters_active = bool(chips or filters.errors)
     title = "My listings" if mine else "Liked items" if liked else "Bookings" if booked else "Marketplace catalog"
     return render_template("catalog.html", title=title, rows=rows, hot_offers=hot_offers,
                            categories=categories, people=people, counts=counts,
                            search=search, status=status, category=category,
+                           filters=filters, filter_query=filters.query(), filter_chips=chips,
+                           sort_options=catalog_filters.SORT_OPTIONS, filters_active=filters_active, reset_filters_url=reset_url,
                            conditions=CONDITIONS, statuses=STATUSES,
                            cart_product_ids=cart.get_cart_product_ids(user["student_id"] if user else None),
-                           mine=mine, liked=liked, booked=booked, notice=request.args.get("notice", ""))
+                           mine=mine, liked=liked, booked=booked, notice=request.args.get("notice", "")), 400 if filters.errors else 200
 
 
 @app.get("/sales")
@@ -319,6 +453,7 @@ def checkout_submit(product_id):
         return checkout_page(product_id, error=str(exc), status=exc.status, form=request.form)
     except psycopg2.IntegrityError:
         return checkout_page(product_id, error="The purchase could not be completed. Please refresh and try again.", status=409, form=request.form)
+    _cache_invalidate("counts", "catalog_default")
     return redirect(url_for("receipt", reference=reference), code=303)
 
 
@@ -425,6 +560,7 @@ def listing():
     except (KeyError, ValueError, InvalidOperation, psycopg2.IntegrityError):
         return render_template("error.html", title="Invalid listing",
                                message="Check required fields, price and photos (up to 3 JPG/PNG/WebP files, 1 MB each)."), 400
+    _cache_invalidate("counts", "catalog_default")
     return redirect(url_for("catalog", notice="Listing published"), code=303)
 
 
@@ -466,8 +602,23 @@ def item_detail(product_id):
         booking = conn.execute('SELECT student_id, expires_at FROM product_bookings WHERE product_id=? AND expires_at>CURRENT_TIMESTAMP', (product_id,)).fetchone()
         product['booked_by'] = booking['student_id'] if booking else None
         product['booking_expires'] = booking['expires_at'] if booking else None
+        my_offers = []
+        if user:
+            my_offers = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT offer_id, offered_price, status, message, created_at
+                    FROM price_offers
+                    WHERE product_id = ? AND buyer_id = ?
+                    ORDER BY created_at DESC LIMIT 5
+                    """,
+                    (product_id, user["student_id"]),
+                ).fetchall()
+            ]
     return render_template("item.html", title=product["product_name"], product=product, photos=photos, reviews=reviews,
                            rating=rating, product_rating=product_rating, my_stars=my_rating[0] if my_rating else None,
+                           my_offers=my_offers,
                            is_in_cart=product_id in cart.get_cart_product_ids(user["student_id"] if user else None),
                            notice=request.args.get("notice", ""))
 
@@ -490,7 +641,10 @@ def rate_product(product_id):
             ON CONFLICT (product_id, student_id) DO UPDATE SET stars=EXCLUDED.stars, updated_at=CURRENT_TIMESTAMP""",
             (product_id, auth.current_student()["student_id"], stars))
     if request.form.get("return_view") == "catalog":
-        return redirect(url_for("catalog", status="All", notice="Your product rating was saved") + f"#item-{product_id}", code=303)
+        return redirect(url_for('catalog',q=request.form.get('return_q',''),
+            category=request.form.get('return_category',''),status=request.form.get('return_status','All'),
+            scope=request.form.get('return_scope',''),notice='Your product rating was saved',
+            **catalog_filters.return_values(request.form)) + f'#item-{product_id}',code=303)
     return redirect(url_for("item_detail", product_id=product_id, notice="Your product rating was saved"), code=303)
 
 
@@ -511,6 +665,7 @@ def listing_availability(product_id, action):
         conn.execute("UPDATE products SET status=? WHERE product_id=?", (status, product_id))
         if action == 'cancel':
             conn.execute('DELETE FROM product_bookings WHERE product_id=?', (product_id,))
+    _cache_invalidate("counts", "catalog_default")
     notice = "Listing withdrawn. It can no longer be purchased." if action == "cancel" else "Your item is available for sale again."
     return redirect(url_for("catalog", scope="mine", status="All", notice=notice), code=303)
 
@@ -545,9 +700,324 @@ def review_purchase(purchase_id):
 @app.get("/cart")
 def cart_view():
     user = auth.current_student()
-    items, total_price = cart.get_cart_details(user["student_id"] if user else None)
-    return render_template("cart.html", title="Cart", items=items, total_price=total_price,
-                           notice=request.args.get("notice", ""))
+    student_id = user["student_id"] if user else None
+    items, total_price = cart.get_cart_details(student_id)
+    available_total = total_price
+    applied_coupon = session.get("cart_coupon", "")
+    coupon_discount = Decimal("0.00")
+    coupon_error = ""
+    card = None
+    buyers = []
+    active_buyer_id = student_id
+    with connect() as conn:
+        if not student_id:
+            buyers = [dict(r) for r in conn.execute("SELECT student_id, full_name FROM students ORDER BY full_name").fetchall()]
+            if buyers:
+                try:
+                    req_buyer = int(request.args.get("buyer_id") or session.get("guest_buyer_id") or 0)
+                except ValueError:
+                    req_buyer = 0
+                if any(b["student_id"] == req_buyer for b in buyers):
+                    active_buyer_id = req_buyer
+                else:
+                    active_buyer_id = buyers[0]["student_id"]
+                session["guest_buyer_id"] = active_buyer_id
+        if active_buyer_id:
+            card = get_card(conn, active_buyer_id, wallet_hash())
+        if applied_coupon and available_total > 0:
+            try:
+                coupon_row = coupons.validate_coupon(conn, applied_coupon, available_total)
+                coupon_discount = coupons.calculate_discount(coupon_row, available_total)
+            except coupons.CouponError as exc:
+                coupon_error = str(exc)
+                session.pop("cart_coupon", None)
+                applied_coupon = ""
+    final_total = max(Decimal("0.00"), available_total - coupon_discount)
+    return render_template(
+        "cart.html",
+        title="Cart",
+        items=items,
+        total_price=available_total,
+        applied_coupon=applied_coupon,
+        coupon_discount=coupon_discount,
+        coupon_error=coupon_error,
+        final_total=final_total,
+        available_coupons=("STUDENT10", "CAMPUS500", "WELCOME15"),
+        card=card,
+        buyers=buyers,
+        active_buyer_id=active_buyer_id,
+        pickup_locations=orders.PICKUP_LOCATIONS,
+        checkout_reference=str(uuid4()),
+        notice=request.args.get("notice", ""),
+        error=request.args.get("error", ""),
+    )
+
+
+@app.post("/cart/coupon")
+def cart_coupon():
+    action = request.form.get("action", "apply")
+    if action == "remove":
+        session.pop("cart_coupon", None)
+        return redirect(url_for("cart_view", notice="Promo code removed"), code=303)
+    code = coupons.normalize_code(request.form.get("coupon_code") or request.form.get("code", ""))
+    user = auth.current_student()
+    _, subtotal = cart.get_cart_details(user["student_id"] if user else None)
+    try:
+        with connect() as conn:
+            coupons.validate_coupon(conn, code, subtotal)
+    except coupons.CouponError as exc:
+        session.pop("cart_coupon", None)
+        return redirect(url_for("cart_view", error=str(exc)), code=303)
+    session["cart_coupon"] = code
+    return redirect(url_for("cart_view", notice=f"Promo code {code} applied!"), code=303)
+
+
+@app.post("/cart/checkout")
+def cart_checkout():
+    user = auth.current_student()
+    try:
+        buyer_id = user["student_id"] if user else demo_buyer_id(request.form)
+    except CheckoutError as exc:
+        return redirect(url_for("cart_view", error=str(exc)), code=303)
+
+    guest_ids = None
+    if not user:
+        guest_ids = list(session.get("guest_cart", []))
+        if not guest_ids:
+            return redirect(url_for("cart_view", error="Your cart is empty."), code=303)
+        session["guest_buyer_id"] = buyer_id
+
+    pickup_location = request.form.get("pickup_location", "").strip()
+    card_id = request.form.get("card_id", "").strip()
+    outcome = request.form.get("outcome") or request.form.get("demo_result", "approved")
+    reference = (request.form.get("reference") or request.form.get("payment_reference", "")).strip()
+    coupon_code = coupons.normalize_code(request.form.get("coupon_code", "") or session.get("cart_coupon", ""))
+
+    try:
+        with connect() as conn:
+            order_id = orders.checkout_cart(
+                conn,
+                buyer_id=buyer_id,
+                pickup_location=pickup_location,
+                card_id=card_id,
+                wallet_hash=wallet_hash(),
+                coupon_code=coupon_code,
+                reference=reference,
+                outcome=outcome,
+                product_ids=guest_ids,
+            )
+    except CheckoutError as exc:
+        return redirect(url_for("cart_view", error=str(exc)), code=303)
+
+    if not user:
+        session["guest_cart"] = []
+        guest_orders = list(session.get("guest_orders", []))
+        if order_id not in guest_orders:
+            guest_orders.append(order_id)
+        session["guest_orders"] = guest_orders
+        session.modified = True
+
+    session.pop("cart_coupon", None)
+    _cache_invalidate("counts", "catalog_default")
+    return redirect(url_for("orders_view", notice=f"Order #{order_id} placed successfully!"), code=303)
+
+
+@app.get("/orders")
+def orders_view():
+    user = auth.current_student()
+    guest_order_ids = list(session.get("guest_orders", []))
+    with connect() as conn:
+        if user:
+            my_orders = orders.get_buyer_orders(conn, user["student_id"])
+            seller_items = orders.get_seller_order_items(conn, user["student_id"])
+        else:
+            my_orders = orders.get_buyer_orders(conn, order_ids=guest_order_ids) if guest_order_ids else []
+            seller_items = []
+    return render_template(
+        "orders.html",
+        title="Orders",
+        my_orders=my_orders,
+        seller_items=seller_items,
+        item_statuses=orders.ITEM_STATUSES,
+        notice=request.args.get("notice", ""),
+        error=request.args.get("error", ""),
+    )
+
+
+@app.post("/orders/<int:order_id>/cancel")
+def order_cancel(order_id):
+    user = auth.current_student()
+    guest_orders = list(session.get("guest_orders", []))
+    buyer_id = user["student_id"] if user else session.get("guest_buyer_id")
+    if not user and order_id not in guest_orders:
+        return render_template("error.html", title="Access denied", message="You cannot cancel this order."), 403
+    try:
+        with connect() as conn:
+            if not buyer_id:
+                row = conn.execute("SELECT buyer_id FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+                buyer_id = row["buyer_id"] if row else None
+            if not buyer_id:
+                raise CheckoutError("Order not found.", 404)
+            orders.cancel_order(conn, order_id=order_id, buyer_id=int(buyer_id))
+    except CheckoutError as exc:
+        return redirect(url_for("orders_view", error=str(exc)), code=303)
+    _cache_invalidate("counts", "catalog_default")
+    return redirect(url_for("orders_view", notice=f"Order #{order_id} cancelled and items restored to catalog."), code=303)
+
+
+@app.post("/orders/items/<int:order_item_id>/status")
+@auth.login_required
+def order_item_status(order_item_id):
+    new_status = request.form.get("item_status", "").strip()
+    try:
+        with connect() as conn:
+            orders.update_order_item_status(
+                conn,
+                order_item_id=order_item_id,
+                seller_id=auth.current_student()["student_id"],
+                new_status=new_status,
+            )
+    except CheckoutError as exc:
+        return redirect(url_for("orders_view", error=str(exc)), code=303)
+    return redirect(url_for("orders_view", notice=f"Item status updated to {new_status}"), code=303)
+
+
+@app.post("/items/<int:product_id>/offer")
+@auth.login_required
+def make_product_offer(product_id):
+    try:
+        with connect() as conn:
+            offers.make_offer(
+                conn,
+                product_id=product_id,
+                buyer_id=auth.current_student()["student_id"],
+                raw_price=request.form.get("offered_price", ""),
+                message=request.form.get("message", ""),
+            )
+    except offers.OfferError as exc:
+        return render_template("error.html", title="Offer error", message=str(exc)), exc.status
+    return redirect(url_for("item_detail", product_id=product_id, notice="Price offer sent to seller!"), code=303)
+
+
+@app.get("/offers")
+@auth.login_required
+def offers_view():
+    user = auth.current_student()
+    with connect() as conn:
+        incoming, outgoing = offers.get_student_offers(conn, user["student_id"])
+    return render_template(
+        "offers.html",
+        title="Price Offers",
+        incoming=incoming,
+        outgoing=outgoing,
+        notice=request.args.get("notice", ""),
+        error=request.args.get("error", ""),
+    )
+
+
+@app.post("/offers/<int:offer_id>/respond")
+@auth.login_required
+def respond_offer(offer_id):
+    decision = request.form.get("decision", "").strip()
+    try:
+        with connect() as conn:
+            offers.respond_to_offer(
+                conn,
+                offer_id=offer_id,
+                seller_id=auth.current_student()["student_id"],
+                decision=decision,
+            )
+    except offers.OfferError as exc:
+        return redirect(url_for("offers_view", error=str(exc)), code=303)
+    return redirect(url_for("offers_view", notice=f"Offer {decision.lower()}."), code=303)
+
+
+@app.get("/requests")
+def requests_view():
+    user = auth.current_student()
+    search = request.args.get("q", "").strip()
+    category_id = request.args.get("category", "").strip()
+    status = request.args.get("status", "Open")
+    if status not in ("Open", "Fulfilled", "Closed", "All"):
+        status = "Open"
+    with connect() as conn:
+        categories = _cache_get("categories")
+        if categories is None:
+            categories = _cache_set("categories", [dict(r) for r in conn.execute("SELECT category_id, category_name FROM categories WHERE is_active ORDER BY category_name").fetchall()])
+        items = requests_board.list_requests(conn, search=search, category_id=category_id, status=status)
+        my_listings = []
+        if user:
+            my_listings = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT product_id, product_name, price FROM products WHERE seller_id = ? AND status = 'Available' ORDER BY listed_at DESC",
+                    (user["student_id"],),
+                ).fetchall()
+            ]
+    return render_template(
+        "requests.html",
+        title="Looking For Board",
+        items=items,
+        categories=categories,
+        my_listings=my_listings,
+        search=search,
+        category_id=category_id,
+        status=status,
+        notice=request.args.get("notice", ""),
+        error=request.args.get("error", ""),
+    )
+
+
+@app.post("/requests")
+@auth.login_required
+def create_student_request():
+    try:
+        with connect() as conn:
+            requests_board.create_request(
+                conn,
+                student_id=auth.current_student()["student_id"],
+                category_id=request.form.get("category_id", ""),
+                title=request.form.get("title", ""),
+                description=request.form.get("description", ""),
+                raw_budget=request.form.get("max_budget", ""),
+            )
+    except requests_board.RequestBoardError as exc:
+        return redirect(url_for("requests_view", error=str(exc)), code=303)
+    return redirect(url_for("requests_view", notice="Your request was posted!"), code=303)
+
+
+@app.post("/requests/<int:request_id>/respond")
+@auth.login_required
+def respond_student_request(request_id):
+    try:
+        with connect() as conn:
+            requests_board.add_response(
+                conn,
+                request_id=request_id,
+                responder_id=auth.current_student()["student_id"],
+                message=request.form.get("message", ""),
+                product_id=request.form.get("product_id") or None,
+            )
+    except requests_board.RequestBoardError as exc:
+        return redirect(url_for("requests_view", error=str(exc)), code=303)
+    return redirect(url_for("requests_view", notice="Response posted!"), code=303)
+
+
+@app.post("/requests/<int:request_id>/status")
+@auth.login_required
+def update_student_request_status(request_id):
+    new_status = request.form.get("status", "").strip()
+    try:
+        with connect() as conn:
+            requests_board.update_request_status(
+                conn,
+                request_id=request_id,
+                student_id=auth.current_student()["student_id"],
+                new_status=new_status,
+            )
+    except requests_board.RequestBoardError as exc:
+        return redirect(url_for("requests_view", error=str(exc)), code=303)
+    return redirect(url_for("requests_view", notice=f"Request marked as {new_status}."), code=303)
 
 
 @app.post("/cart/toggle/<int:product_id>")
@@ -593,7 +1063,7 @@ def like_product(product_id):
         return redirect(url_for('catalog', q=request.form.get('return_q', ''),
                                 category=request.form.get('return_category', ''),
                                 status=request.form.get('return_status', 'Available'),
-                                scope=request.form.get('return_scope', '')) + f'#item-{product_id}', code=303)
+                                scope=request.form.get('return_scope', ''), **catalog_filters.return_values(request.form)) + f'#item-{product_id}', code=303)
     if request.form.get('return_view') == 'liked':
         return redirect(url_for('liked_view'), code=303)
     return redirect(url_for('item_detail', product_id=product_id, notice='Saved to Liked' if desired == '1' else 'Removed from Liked'), code=303)
@@ -869,6 +1339,7 @@ def update_listing(product_id):
             message="Please check your item information."
         ), 400
 
+    _cache_invalidate("counts", "catalog_default")
     return redirect(
         url_for("my_listings", notice="Listing updated"),
         code=303
@@ -902,6 +1373,7 @@ def delete_listing(product_id):
                 message="You cannot remove this listing."
             ), 404
 
+    _cache_invalidate("counts", "catalog_default")
     return redirect(
         url_for("my_listings", notice="Listing removed"),
         code=303
@@ -936,7 +1408,7 @@ def database_unavailable(error):
     if request.path.startswith("/api/"):
         return {"error": "The database is unavailable. Please try again later."}, 503
     return render_template("error.html", title="Database unavailable",
-                           message="The database is unavailable. Check DATABASE_URL and run the database initialization command."), 503
+                           message="The database is unavailable. Please try again later."), 503
 
 
 def main():

@@ -1,10 +1,9 @@
 """Parameterized catalog search parsing, escaping, and relevance ordering."""
 from __future__ import annotations
 
-MAX_QUERY_LENGTH = 100
+MAX_QUERY_LENGTH = 200
 MAX_SEARCH_WORDS = 8
 
-DEFAULT_ORDER_BY = "CASE p.status WHEN 'Available' THEN 0 ELSE 1 END, p.price, p.product_id"
 _LIKE_ESCAPE = r"ESCAPE '\'"
 
 
@@ -34,16 +33,22 @@ def normalize_query(raw_query: str | None) -> tuple[str, list[str], bool]:
     return normalized, words, True
 
 
-def build_catalog_search(raw_query: str | None) -> tuple[list[str], list[str], str, list[str]]:
+def build_catalog_search(
+    raw_query: str | None,
+    *,
+    sort: str = "price_asc",
+    fallback_order_by: str = "p.price ASC, p.product_id ASC",
+) -> tuple[list[str], list[str], str, list[str]]:
     """Build parameterized WHERE clauses and ORDER BY clause for catalog search.
 
     Returns (where_clauses, where_args, order_by_sql, order_args).
     """
+    default_order = f"CASE p.status WHEN 'Available' THEN 0 ELSE 1 END, {fallback_order_by}"
     normalized, words, is_valid = normalize_query(raw_query)
     if not is_valid:
-        return ["1 = 0"], [], DEFAULT_ORDER_BY, []
+        return ["1 = 0"], [], default_order, []
     if not words:
-        return [], [], DEFAULT_ORDER_BY, []
+        return [], [], default_order, []
 
     where_clauses: list[str] = []
     where_args: list[str] = []
@@ -58,6 +63,10 @@ def build_catalog_search(raw_query: str | None) -> tuple[list[str], list[str], s
             f" OR s.full_name ILIKE ? {_LIKE_ESCAPE})"
         )
         where_args.extend([pattern, pattern, pattern, pattern])
+
+    # Respect explicit non-default sort choices (price_desc, newest).
+    if sort in ("price_desc", "newest"):
+        return where_clauses, where_args, default_order, []
 
     escaped_full = escape_like(normalized)
     name_all_words_sql = " AND ".join(f"p.product_name ILIKE ? {_LIKE_ESCAPE}" for _ in escaped_words)
@@ -78,7 +87,7 @@ def build_catalog_search(raw_query: str | None) -> tuple[list[str], list[str], s
         f"CASE WHEN ({name_all_words_sql}) THEN 0 ELSE 1 END, "
         f"({name_word_score_sql}) DESC, "
         f"CASE WHEN ({meta_all_words_sql}) THEN 0 ELSE 1 END, "
-        "p.price, p.product_id"
+        f"{fallback_order_by}"
     )
 
     word_patterns = [f"%{escaped}%" for escaped in escaped_words]
