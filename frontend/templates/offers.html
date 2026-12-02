@@ -24,7 +24,7 @@
         </thead>
         <tbody>
           {% for off in incoming %}
-          <tr style="border-top: 1px solid var(--border, #eee);">
+          <tr id="offer-{{ off.offer_id }}" class="notification-target" style="border-top: 1px solid var(--border, #eee);">
             <td style="padding: 8px;"><a href="{{ url_for('item_detail', product_id=off.product_id) }}">{{ off.product_name }}</a></td>
             <td style="padding: 8px;">{{ off.buyer_name }}</td>
             <td style="padding: 8px;">{{ off.original_price|money }}</td>
@@ -68,7 +68,7 @@
         </thead>
         <tbody>
           {% for off in outgoing %}
-          <tr style="border-top: 1px solid var(--border, #eee);">
+          <tr id="offer-{{ off.offer_id }}" class="notification-target" style="border-top: 1px solid var(--border, #eee);">
             <td style="padding: 8px;"><a href="{{ url_for('item_detail', product_id=off.product_id) }}">{{ off.product_name }}</a></td>
             <td style="padding: 8px;">{{ off.seller_name }}</td>
             <td style="padding: 8px;">{{ off.original_price|money }}</td>

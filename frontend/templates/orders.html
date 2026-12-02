@@ -13,7 +13,7 @@
     </div>
     {% if my_orders %}
     {% for order in my_orders %}
-    <article class="panel" style="padding: 16px; display: grid; gap: 12px; border: 1px solid var(--border, #e5dfe3);">
+    <article id="order-{{ order.order_id }}" class="panel notification-target" style="padding: 16px; display: grid; gap: 12px; border: 1px solid var(--border, #e5dfe3);">
       <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
         <div>
           <strong>{{ _('Order') }} #{{ order.order_id }}</strong>
@@ -88,8 +88,11 @@
           </tr>
         </thead>
         <tbody>
+          {% set anchored_orders = dict.fromkeys(my_orders|map(attribute='order_id')) %}
           {% for sitem in seller_items %}
-          <tr style="border-top: 1px solid var(--border, #eee);">
+          {% set first_order_row = sitem.order_id not in anchored_orders %}
+          {% if first_order_row %}{% set anchor_added = anchored_orders.update({sitem.order_id: true}) %}{% endif %}
+          <tr{% if first_order_row %} id="order-{{ sitem.order_id }}" class="notification-target"{% endif %} style="border-top: 1px solid var(--border, #eee);">
             <td style="padding: 8px;">#{{ sitem.order_id }}</td>
             <td style="padding: 8px;"><a href="{{ url_for('item_detail', product_id=sitem.product_id) }}">{{ sitem.product_name }}</a></td>
             <td style="padding: 8px;">{{ sitem.buyer_name }}</td>

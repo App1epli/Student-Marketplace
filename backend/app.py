@@ -16,7 +16,7 @@ from uuid import uuid4
 from flask import Flask, Response, g, redirect, render_template, request, send_from_directory, session, url_for
 from flask_wtf.csrf import CSRFProtect
 
-from backend import admin, auth, bookings, cart, catalog_filters, coupons, i18n, loyalty, messaging, messenger, moderation, offers, orders, profiles, rbac, requests_board
+from backend import admin, auth, bookings, cart, catalog_filters, coupons, i18n, loyalty, messaging, messenger, moderation, notifications, offers, orders, profiles, rbac, requests_board
 from backend.loyalty_rules import LoyaltyError, quote as reward_quote
 from backend.database import connect, initialize_database, migrate_database, psycopg2
 from backend.payments import COMMISSION_RATE, CheckoutError, complete_purchase, demo_buyer_id
@@ -105,6 +105,7 @@ def inject_cart():
         return {
             "cart_count": cart.get_cart_count(None),
             "pending_offers_count": 0,
+            "unread_notification_count": 0,
         }
     sid = user["student_id"]
     try:
@@ -115,16 +116,47 @@ def inject_cart():
                     (SELECT COUNT(*) FROM cart_items WHERE student_id = ?) AS cart_count,
                     (SELECT COUNT(*) FROM price_offers po
                      JOIN products p ON p.product_id = po.product_id
-                     WHERE p.seller_id = ? AND po.status = 'Pending') AS pending_offers
+                     WHERE p.seller_id = ? AND po.status = 'Pending') AS pending_offers,
+                    (SELECT COUNT(*) FROM notifications
+                     WHERE student_id = ? AND read_at IS NULL) AS unread_notifications
                 """,
-                (sid, sid),
+                (sid, sid, sid),
             ).fetchone()
             return {
                 "cart_count": int(row["cart_count"]) if row else 0,
                 "pending_offers_count": int(row["pending_offers"]) if row else 0,
+                "unread_notification_count": int(row["unread_notifications"]) if row else 0,
             }
     except Exception:
-        return {"cart_count": 0, "pending_offers_count": 0}
+        return {"cart_count": 0, "pending_offers_count": 0, "unread_notification_count": 0}
+
+
+def notification_page(values):
+    return min(max(values.get("page", 1, type=int), 1), 2147483647)
+
+
+@app.get("/notifications")
+@auth.login_required
+def notifications_view():
+    page = notification_page(request.args)
+    page_size = 30
+    student_id = auth.current_student()["student_id"]
+    with connect() as conn:
+        entries = notifications.list_for_student(
+            conn, student_id, limit=page_size + 1, offset=(page - 1) * page_size,
+        )
+    return render_template("notifications.html", title="Notifications",
+                           notifications=entries[:page_size], page=page, has_next=len(entries) > page_size)
+
+
+@app.post("/notifications/<int:notification_id>/read")
+@auth.login_required
+def notification_read(notification_id):
+    if not 0 < notification_id <= 9223372036854775807:
+        return not_found(None)
+    with connect() as conn:
+        notifications.mark_read(conn, auth.current_student()["student_id"], notification_id)
+    return redirect(url_for("notifications_view", page=notification_page(request.form)), code=303)
 
 PROMOTION_PLANS = {
     1: Decimal("200.00"),
