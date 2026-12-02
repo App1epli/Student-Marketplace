@@ -99,6 +99,14 @@ main:focus { outline: none; }
 .notice { color: var(--primary); background: var(--plum-50); border-color: var(--plum-200); font-size: 13px; }
 .notice-icon { display: flex; }
 .notice-icon .icon { width: 18px; height: 18px; }
+.notification-list { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.notification-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.notification-row form { margin: 0; }
+.notification-event { color: var(--primary); font-weight: 700; }
+.notification-event:hover { text-decoration: underline; }
+.notification-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; font-size: 13px; }
+.notification-target { scroll-margin-top: 120px; }
+.notification-target:target { outline: 2px solid var(--primary); outline-offset: -2px; }
 
 /* Photo and callout composition from the supplied Stitch hero. */
 .hero { position: relative; isolation: isolate; display: flex; align-items: center; gap: 24px; min-height: 390px; padding: 30px 40px; margin-bottom: 32px; border: 1px solid var(--line); border-radius: 24px; overflow: hidden; background: #d6d1c9; }

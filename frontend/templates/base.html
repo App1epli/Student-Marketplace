@@ -25,6 +25,14 @@
     <a class="{{ 'active' if request.path == '/sales' else '' }}" href="/sales">{{ icon('receipt') }} <span>{{ _('Purchases & ratings') }}</span></a>
     <a class="{{ 'active' if request.path.startswith('/rewards') else '' }}" href="{{ url_for('loyalty.dashboard') }}">{{ icon('heart') }} <span>{{ _('Rewards') }}</span></a>
     <a class="{{ 'active' if request.path.startswith('/messenger') or request.path.startswith('/messages') else '' }}" href="{{ url_for('messenger.index') }}">{{ icon('message-square') }} <span>{{ _('Messages') }}</span></a>
+    {% if current_user %}
+    <a href="{{ url_for('notifications_view') }}"{% if request.endpoint == 'notifications_view' %} class="active" aria-current="page"{% endif %}>
+      {{ icon('bell') }} <span>{{ _('Notifications') }}</span>
+      {% if unread_notification_count %}
+      <span class="nav-count" aria-hidden="true">{{ unread_notification_count }}</span><span class="sr-only">{{ _('{count} unread notifications', count=unread_notification_count) }}</span>
+      {% endif %}
+    </a>
+    {% endif %}
     {% if is_admin %}
     <a class="{{ 'active' if request.path.startswith('/admin') else '' }}" href="{{ url_for('admin.dashboard') }}">{{ icon('shield-check') }} <span>{{ _('Admin Dashboard') }}</span></a>
     {% endif %}

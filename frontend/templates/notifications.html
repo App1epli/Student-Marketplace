@@ -1,0 +1,54 @@
+{% extends 'base.html' %}
+{% from 'icons.html' import icon %}
+{% block content %}
+{% set labels = {
+  'offer_received': _('You received a price offer'),
+  'offer_accepted': _('Your price offer was accepted'),
+  'offer_declined': _('Your price offer was declined'),
+  'order_placed': _('You received a new order'),
+  'order_ready': _('Your order is ready for pickup'),
+  'order_cancelled': _('Order cancelled'),
+} %}
+<section aria-labelledby="notifications-heading">
+  <div class="panel-heading catalog-heading">
+    <h1 id="notifications-heading">{{ _('Notifications') }}</h1>
+  </div>
+  {% if notifications %}
+  <ul class="notification-list" role="list">
+    {% for notification in notifications %}
+    {% set is_offer = notification.event_type.startswith('offer_') %}
+    {% set target = ('offer-' if is_offer else 'order-') ~ notification.entity_id %}
+    <li class="notification-row panel">
+      <div>
+        <a class="notification-event" href="{{ url_for('offers_view' if is_offer else 'orders_view', _anchor=target) }}">{{ labels[notification.event_type] }}</a>
+        <div class="notification-meta">
+          <time class="subtle" datetime="{{ notification.created_at.isoformat() }}">{{ notification.created_at.strftime('%d.%m.%Y, %H:%M %Z')|trim }}</time>
+          {% if not notification.read_at %}<span class="badge">{{ _('Unread') }}</span>{% endif %}
+        </div>
+      </div>
+      {% if not notification.read_at %}
+      <form method="post" action="{{ url_for('notification_read', notification_id=notification.notification_id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="page" value="{{ page }}">
+        <button type="submit" class="secondary small">{{ _('Mark as read') }}</button>
+      </form>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="panel empty">
+    <div class="empty-icon">{{ icon('bell') }}</div>
+    <strong>{{ _('No notifications yet') }}</strong>
+    <p>{{ _('Updates about orders and price offers will appear here.') }}</p>
+  </div>
+  {% endif %}
+  {% if page > 1 or has_next %}
+  <nav class="account-pagination" aria-label="{{ _('Notification pages') }}">
+    {% if page > 1 %}<a class="button secondary" href="{{ url_for('notifications_view', page=page-1) }}">{{ _('Previous page') }}</a>{% endif %}
+    <span>{{ _('Page {number}', number=page) }}</span>
+    {% if has_next %}<a class="button secondary" href="{{ url_for('notifications_view', page=page+1) }}">{{ _('Next page') }}</a>{% endif %}
+  </nav>
+  {% endif %}
+</section>
+{% endblock %}

@@ -50,6 +50,8 @@ class FeatureUnitTests(unittest.TestCase):
         resp = self.client.get("/offers")
         self.assertEqual(resp.status_code, 302)
         self.assertIn("/login", resp.headers["Location"])
+        self.assertEqual(self.client.get("/notifications").status_code, 302)
+        self.assertEqual(self.client.post("/notifications/1/read").status_code, 400)
 
         # /cart/checkout works for guests too, but still enforces CSRF
         self.assertEqual(self.client.post("/cart/checkout", data={}).status_code, 400)
@@ -161,11 +163,32 @@ class FeaturePostgreSQLTests(unittest.TestCase):
         self.assertIn(b"Take 2000?", incoming.data)
         with database.connect() as conn:
             offer_id = conn.execute("SELECT offer_id FROM price_offers WHERE product_id=? AND buyer_id=2", (p1,)).fetchone()[0]
+            notification_id = conn.execute(
+                "SELECT notification_id FROM notifications WHERE student_id=1 AND event_type='offer_received' AND entity_id=?",
+                (offer_id,),
+            ).fetchone()[0]
+        seller_feed = self.client.get("/notifications")
+        self.assertEqual(seller_feed.status_code, 200)
+        self.assertIn(f"/offers#offer-{offer_id}".encode(), seller_feed.data)
+        read_path = f"/notifications/{notification_id}/read"
+        self.assertIn(read_path.encode(), seller_feed.data)
+        self.sign_in(3)
+        self.assertNotIn(read_path.encode(), self.client.get("/notifications").data)
+        self.assertEqual(post_form(self.client, read_path).status_code, 303)
+        with database.connect() as conn:
+            self.assertIsNone(conn.execute("SELECT read_at FROM notifications WHERE notification_id=?", (notification_id,)).fetchone()[0])
+        self.sign_in(1)
+        for _ in range(2):
+            self.assertEqual(post_form(self.client, read_path).status_code, 303)
+        self.assertNotIn(read_path.encode(), self.client.get("/notifications").data)
+        with database.connect() as conn:
+            self.assertIsNotNone(conn.execute("SELECT read_at FROM notifications WHERE notification_id=?", (notification_id,)).fetchone()[0])
         resp = post_form(self.client, f"/offers/{offer_id}/respond", {"decision": "Accepted"})
         self.assertEqual(resp.status_code, 303)
 
         # Buyer 2 adds both p1 and p2 to cart, applies STUDENT10 (-10% of 4000 = 400 -> 3600)
         self.sign_in(2)
+        self.assertIn(f"/offers#offer-{offer_id}".encode(), self.client.get("/notifications").data)
         outgoing = self.client.get("/offers")
         self.assertEqual(outgoing.status_code, 200)
         self.assertIn(b"Buy at offer price", outgoing.data)
@@ -201,6 +224,44 @@ class FeaturePostgreSQLTests(unittest.TestCase):
             self.assertEqual(Decimal(str(order["total_amount"])), Decimal("3600.00"))
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM cart_items WHERE student_id=2").fetchone()[0], 0)
             self.assertEqual(conn.execute("SELECT status FROM products WHERE product_id=?", (p1,)).fetchone()[0], "Sold")
+            order_id = order["order_id"]
+            items = conn.execute(
+                "SELECT order_item_id, seller_id FROM order_items WHERE order_id=? ORDER BY order_item_id",
+                (order_id,),
+            ).fetchall()
+            self.assertEqual(
+                conn.execute("SELECT COUNT(*) FROM notifications WHERE entity_id=? AND event_type='order_placed'", (order_id,)).fetchone()[0],
+                2,
+            )
+        for item in items:
+            self.sign_in(item["seller_id"])
+            status_path = f"/orders/items/{item['order_item_id']}/status"
+            for _ in range(2):
+                self.assertEqual(post_form(self.client, status_path, {"item_status": "Ready for Pickup"}).status_code, 303)
+        with database.connect() as conn:
+            self.assertEqual(conn.execute(
+                "SELECT COUNT(*) FROM notifications WHERE student_id=2 AND event_type='order_ready' AND entity_id=?",
+                (order_id,),
+            ).fetchone()[0], 1)
+        self.sign_in(2)
+        self.assertIn(f"/orders#order-{order_id}".encode(), self.client.get("/notifications").data)
+        receipt_path = f"/orders/{order_id}"
+        self.assertIn(f'href="{receipt_path}"'.encode(), self.client.get("/orders").data)
+        receipt = self.client.get(receipt_path)
+        self.assertEqual(receipt.status_code, 200)
+        for text in ("Discrete Math Book", "USB-C Cable", "STUDENT10", "3 600.00", "Main Campus Atrium", "Print / Save as PDF"):
+            self.assertIn(text.encode(), receipt.data)
+        self.assertNotIn(str(order["payment_reference"]).encode(), receipt.data)
+        self.assertIn("no-store", receipt.headers["Cache-Control"])
+
+        self.sign_in(1)
+        self.assertEqual(self.client.get(receipt_path).status_code, 404)
+        guest = web.app.test_client()
+        self.assertEqual(guest.get(receipt_path).status_code, 404)
+        with guest.session_transaction() as guest_session:
+            guest_session["guest_orders"] = [order_id]
+        self.assertEqual(guest.get(receipt_path).status_code, 200)
+        self.assertEqual(guest.get("/orders/2147483648").status_code, 404)
 
     def test_requests_board_and_foreign_key_cascade(self):
         p_offer = self.create_listing(seller_index=1, name="Casio FX-991", price="4500.00")
@@ -257,3 +318,8 @@ class FeaturePostgreSQLTests(unittest.TestCase):
         with database.connect() as conn:
             self.assertEqual(conn.execute("SELECT status FROM orders WHERE order_id=?", (order_id,)).fetchone()[0], "Cancelled")
             self.assertEqual(conn.execute("SELECT status FROM products WHERE product_id=?", (p1,)).fetchone()[0], "Available")
+            recipients = conn.execute(
+                "SELECT student_id FROM notifications WHERE event_type='order_cancelled' AND entity_id=? ORDER BY student_id",
+                (order_id,),
+            ).fetchall()
+            self.assertEqual([row[0] for row in recipients], [1, 2])
