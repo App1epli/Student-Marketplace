@@ -109,28 +109,24 @@ class FeaturePostgreSQLTests(unittest.TestCase):
         cls.base_url = os.environ["TEST_DATABASE_URL"]
         sep = "&" if "?" in cls.base_url else "?"
         cls.test_url = f"{cls.base_url}{sep}options=-csearch_path%3D{cls.schema}"
-        os.environ["DATABASE_URL"] = cls.test_url
-        if getattr(database, "_pool", None) is not None:
-            database._pool.closeall()
-            database._pool = None
         with database.psycopg2.connect(cls.base_url) as conn:
             conn.autocommit = True
             with conn.cursor() as cur:
                 cur.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(cls.schema)))
+        cls.addClassCleanup(cls.drop_schema)
+        env = patch.dict(os.environ, DATABASE_URL=cls.test_url, DATABASE_URL_UNPOOLED=cls.test_url)
+        env.start()
+        cls.addClassCleanup(env.stop)
         database.initialize_database()
 
     @classmethod
-    def tearDownClass(cls):
-        if getattr(database, "_pool", None) is not None:
-            database._pool.closeall()
-            database._pool = None
+    def drop_schema(cls):
         with database.psycopg2.connect(cls.base_url) as conn:
             conn.autocommit = True
             with conn.cursor() as cur:
                 cur.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(cls.schema)))
 
     def setUp(self):
-        os.environ["DATABASE_URL"] = self.test_url
         self.client = web.app.test_client()
 
     def sign_in(self, student_index=2, client=None):
@@ -160,6 +156,9 @@ class FeaturePostgreSQLTests(unittest.TestCase):
 
         # Seller 1 accepts the offer
         self.sign_in(1)
+        incoming = self.client.get("/offers")
+        self.assertEqual(incoming.status_code, 200)
+        self.assertIn(b"Take 2000?", incoming.data)
         with database.connect() as conn:
             offer_id = conn.execute("SELECT offer_id FROM price_offers WHERE product_id=? AND buyer_id=2", (p1,)).fetchone()[0]
         resp = post_form(self.client, f"/offers/{offer_id}/respond", {"decision": "Accepted"})
@@ -167,6 +166,9 @@ class FeaturePostgreSQLTests(unittest.TestCase):
 
         # Buyer 2 adds both p1 and p2 to cart, applies STUDENT10 (-10% of 4000 = 400 -> 3600)
         self.sign_in(2)
+        outgoing = self.client.get("/offers")
+        self.assertEqual(outgoing.status_code, 200)
+        self.assertIn(b"Buy at offer price", outgoing.data)
         post_form(self.client, f"/cart/toggle/{p1}")
         post_form(self.client, f"/cart/toggle/{p2}")
         resp = post_form(self.client, "/cart/coupon", {"action": "apply", "code": "STUDENT10"})
