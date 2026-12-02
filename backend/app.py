@@ -56,6 +56,8 @@ app.register_blueprint(messaging.bp)
 app.register_blueprint(messenger.bp)
 app.register_blueprint(moderation.bp)
 app.register_blueprint(admin.bp)
+from backend.security import init_security
+init_security(app)
 app.register_blueprint(i18n.bp)
 app.register_blueprint(loyalty.bp)
 app.register_blueprint(profiles.bp)
