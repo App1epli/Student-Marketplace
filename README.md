@@ -11,9 +11,6 @@
 |---|---|---|
 | 24B032081 | [App1epli](https://github.com/App1epli) | Project setup, simulated checkout, ratings, likes, 24-hour bookings, and deployment checks ([booking](https://github.com/App1epli/Student-Marketplace/commit/27d2961), [CI](https://github.com/App1epli/Student-Marketplace/commit/802a628)). |
 | 24B070509 | [medetkhanaruzhan](https://github.com/medetkhanaruzhan) | Authentication, messaging, moderation, interface and localization, loyalty rewards, and profiles ([authentication](https://github.com/App1epli/Student-Marketplace/commit/e62db3d), [moderation](https://github.com/App1epli/Student-Marketplace/commit/125a33b), [localization](https://github.com/App1epli/Student-Marketplace/commit/635e5ff), [profiles](https://github.com/App1epli/Student-Marketplace/commit/1a4d448)). |
-| 24B031631 | [lonssses](https://github.com/lonssses) | Cart, purchase search and filters, multi-item orders, testing, and printable receipts ([cart](https://github.com/App1epli/Student-Marketplace/commit/7f35cb0), [tests](https://github.com/App1epli/Student-Marketplace/commit/5850998), [receipts](https://github.com/App1epli/Student-Marketplace/commit/6233a7c)). |
-| 24B032053 | [daulet-tn](https://github.com/daulet-tn) | PostgreSQL schema and index improvements, migration fixes, listing management, seller commission and promotions ([listing management](https://github.com/App1epli/Student-Marketplace/commit/fb025a6), [commission and promotions](https://github.com/App1epli/Student-Marketplace/commit/38b2a66), [indexes](https://github.com/App1epli/Student-Marketplace/commit/bfaf436)). |
-| 24B032016 | [ZharasSembayev](https://github.com/ZharasSembayev) | Security architecture documentation covering database, query and transaction safeguards ([security architecture](https://github.com/App1epli/Student-Marketplace/commit/ec8b775)). |
 
 ## What the system does
 
